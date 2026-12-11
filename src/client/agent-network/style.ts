@@ -1,7 +1,7 @@
 export const AGENT_NETWORK_STYLE_ID = 'dsh-gemini-team/agent-network.css'
 
 export const agentNetworkStyles = String.raw`
-.atnet-assistant-display {
+.gemini-assistant-display {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
@@ -9,7 +9,7 @@ export const agentNetworkStyles = String.raw`
   color: var(--dsw-alias-label-primary);
   overflow-wrap: anywhere;
 }
-.atnet-castor-report {
+.gemini-castor-report {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
@@ -21,13 +21,13 @@ export const agentNetworkStyles = String.raw`
   color: var(--dsw-alias-label-primary);
   overflow-wrap: anywhere;
 }
-.atnet-castor-report-title {
+.gemini-castor-report-title {
   margin-bottom: 8px;
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
   font-weight: 600;
 }
-.atnet-actual-context {
+.gemini-actual-context {
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -39,11 +39,11 @@ export const agentNetworkStyles = String.raw`
   line-height: 1;
   white-space: nowrap;
 }
-.atnet-actual-context strong {
+.gemini-actual-context strong {
   color: var(--dsw-alias-label-primary);
   font-weight: 550;
 }
-.atnet-recovery-button {
+.gemini-recovery-button {
   display: grid;
   place-items: center;
   flex: none;
@@ -57,30 +57,30 @@ export const agentNetworkStyles = String.raw`
   color: var(--dsw-alias-label-secondary);
   cursor: pointer;
 }
-.atnet-recovery-button:hover:not(:disabled) {
+.gemini-recovery-button:hover:not(:disabled) {
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
 }
-.atnet-recovery-button:disabled {
+.gemini-recovery-button:disabled {
   cursor: default;
   opacity: .55;
 }
-.atnet-recovery-spin {
-  animation: atnet-session-status-spin 1.2s linear infinite;
+.gemini-recovery-spin {
+  animation: gemini-session-status-spin 1.2s linear infinite;
 }
-.atnet-recovery-hint {
+.gemini-recovery-hint {
   margin: 0;
   color: var(--dsw-alias-label-secondary);
   font-size: 13px;
   line-height: 1.55;
 }
-.atnet-recovery-error {
+.gemini-recovery-error {
   margin: 0;
   color: var(--dsw-alias-state-error-primary);
   font-size: 13px;
   line-height: 1.55;
 }
-.atnet-session-status {
+.gemini-session-status {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -96,31 +96,31 @@ export const agentNetworkStyles = String.raw`
   line-height: 1;
   white-space: nowrap;
 }
-.atnet-session-status-working {
+.gemini-session-status-working {
   color: #4f7cff;
   border-color: #4f7cff6b;
   background: #4f7cff12;
 }
-.atnet-session-status-waiting-user {
+.gemini-session-status-waiting-user {
   color: #d48a14;
   border-color: #d48a146b;
   background: #d48a1412;
 }
-.atnet-session-status-idle {
+.gemini-session-status-idle {
   color: var(--dsw-alias-label-tertiary);
 }
-.atnet-session-status-spin {
-  animation: atnet-session-status-spin 1.2s linear infinite;
+.gemini-session-status-spin {
+  animation: gemini-session-status-spin 1.2s linear infinite;
 }
-@keyframes atnet-session-status-spin {
+@keyframes gemini-session-status-spin {
   to { transform: rotate(360deg); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .atnet-session-status-spin {
+  .gemini-session-status-spin {
     animation: none;
   }
 }
-.atnet-panel {
+.gemini-panel {
   box-sizing: border-box;
   width: 100%;
   height: 100%;
@@ -131,7 +131,7 @@ export const agentNetworkStyles = String.raw`
   flex-direction: column;
   overflow: hidden;
 }
-.atnet-card {
+.gemini-card {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
@@ -141,11 +141,11 @@ export const agentNetworkStyles = String.raw`
   background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-primary);
 }
-.atnet-panel > .atnet-card {
+.gemini-panel > .gemini-card {
   flex: 1 1 auto;
   min-height: 0;
 }
-.atnet-card-unframed {
+.gemini-card-unframed {
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -154,23 +154,23 @@ export const agentNetworkStyles = String.raw`
   border-radius: 0;
   background: transparent;
 }
-.atnet-card-unframed.atnet-network-running {
+.gemini-card-unframed.gemini-network-running {
   background: linear-gradient(180deg, color-mix(in srgb, #4f7cff 9%, transparent), transparent 38%);
 }
-.atnet-card-unframed.atnet-network-waiting {
+.gemini-card-unframed.gemini-network-waiting {
   background: linear-gradient(180deg, color-mix(in srgb, #8d68d8 8%, transparent), transparent 38%);
 }
-.atnet-card-unframed .atnet-stage {
+.gemini-card-unframed .gemini-stage {
   flex: 1 1 auto;
   min-height: 0;
   max-height: none;
   overflow-x: hidden;
   overflow-y: auto;
 }
-.atnet-card-unframed .atnet-canvas {
+.gemini-card-unframed .gemini-canvas {
   min-width: 0;
 }
-.atnet-card-title {
+.gemini-card-title {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
@@ -178,7 +178,7 @@ export const agentNetworkStyles = String.raw`
   min-width: 0;
   margin-bottom: 10px;
 }
-.atnet-card-title-text {
+.gemini-card-title-text {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -186,32 +186,32 @@ export const agentNetworkStyles = String.raw`
   font-size: 13px;
   font-weight: 650;
 }
-.atnet-card-sub {
+.gemini-card-sub {
   min-width: 0;
   flex: 1 1 160px;
   color: var(--dsw-alias-label-secondary);
   font-size: 11px;
   line-height: 1.4;
 }
-.cm-model-row,
-.cm-model-list-title {
+.gemini-model-row,
+.gemini-model-list-title {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
 }
-.cm-model-row {
+.gemini-model-row {
   flex-wrap: wrap;
   margin: -2px 0 10px;
 }
-.cm-model-caption,
-.cm-model-list-title > span {
+.gemini-model-caption,
+.gemini-model-list-title > span {
   flex: none;
   color: var(--dsw-alias-label-secondary);
   font-size: 11px;
 }
-.cm-model-current,
-.cm-model-list-title > button {
+.gemini-model-current,
+.gemini-model-list-title > button {
   min-width: 0;
   padding: 3px 7px;
   border: 1px solid var(--dsw-alias-border-l1);
@@ -222,22 +222,22 @@ export const agentNetworkStyles = String.raw`
   font-size: 11px;
   cursor: pointer;
 }
-.cm-model-current {
+.gemini-model-current {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.cm-model-current:disabled,
-.cm-model-option:disabled {
+.gemini-model-current:disabled,
+.gemini-model-option:disabled {
   opacity: .55;
   cursor: default;
 }
-.cm-model-current:hover:not(:disabled),
-.cm-model-list-title > button:hover,
-.cm-model-option:hover:not(:disabled) {
+.gemini-model-current:hover:not(:disabled),
+.gemini-model-list-title > button:hover,
+.gemini-model-option:hover:not(:disabled) {
   background: var(--dsw-alias-interactive-bg-hover);
 }
-.cm-model-list {
+.gemini-model-list {
   max-height: 210px;
   margin: -2px 0 10px;
   overflow: auto;
@@ -246,11 +246,11 @@ export const agentNetworkStyles = String.raw`
   border-radius: 8px;
   background: var(--dsw-alias-bg-layer-1);
 }
-.cm-model-list-title {
+.gemini-model-list-title {
   justify-content: space-between;
   margin-bottom: 4px;
 }
-.cm-model-option {
+.gemini-model-option {
   display: block;
   width: 100%;
   padding: 6px 7px;
@@ -266,23 +266,23 @@ export const agentNetworkStyles = String.raw`
   white-space: nowrap;
   cursor: pointer;
 }
-.cm-model-option[data-selected='true'] {
+.gemini-model-option[data-selected='true'] {
   background: color-mix(in srgb, var(--dsw-alias-brand-primary, #4f7cff) 10%, transparent);
   color: var(--dsw-alias-brand-primary, #4f7cff);
 }
-.cm-model-failure {
+.gemini-model-failure {
   flex-basis: 100%;
   color: var(--dsw-alias-state-error-primary);
   font-size: 11px;
   line-height: 1.45;
 }
-.atnet-chips {
+.gemini-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   margin-bottom: 8px;
 }
-.atnet-chip {
+.gemini-chip {
   display: inline-flex;
   align-items: center;
   min-height: 22px;
@@ -294,29 +294,29 @@ export const agentNetworkStyles = String.raw`
   font-size: 11px;
   white-space: nowrap;
 }
-.atnet-chip-on {
+.gemini-chip-on {
   color: var(--dsw-alias-state-success-primary);
   border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 40%, transparent);
 }
-.atnet-chip.atnet-chip-working {
+.gemini-chip.gemini-chip-working {
   color: #4f7cff;
   border-color: #4f7cff6b;
   background: #4f7cff12;
 }
-.atnet-chip.atnet-chip-waiting-user {
+.gemini-chip.gemini-chip-waiting-user {
   color: #d48a14;
   border-color: #d48a146b;
   background: #d48a1412;
 }
-.atnet-toggle {
+.gemini-toggle {
   cursor: pointer;
   font: inherit;
   color: var(--dsw-alias-brand-primary, var(--color-blue-500));
 }
-.atnet-toggle:hover {
+.gemini-toggle:hover {
   border-color: var(--dsw-alias-brand-primary, var(--color-blue-500));
 }
-.atnet-legend {
+.gemini-legend {
   display: flex;
   flex-wrap: wrap;
   gap: 5px 12px;
@@ -324,46 +324,46 @@ export const agentNetworkStyles = String.raw`
   color: var(--dsw-alias-label-secondary);
   font-size: 10.5px;
 }
-.atnet-legend > span {
+.gemini-legend > span {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   white-space: nowrap;
 }
-.atnet-legend i {
+.gemini-legend i {
   width: 8px;
   height: 8px;
   border-radius: 2px;
 }
-.atnet-legend .atnet-free {
+.gemini-legend .gemini-free {
   background: color-mix(in srgb, var(--dsw-alias-label-secondary) 18%, transparent);
 }
-.atnet-legend .atnet-edge {
+.gemini-legend .gemini-edge {
   width: 14px;
   height: 0;
   border-radius: 0;
   border-top: 2px dashed var(--dsw-alias-label-secondary);
 }
-.atnet-stage {
+.gemini-stage {
   max-height: 560px;
   overflow: auto;
   overscroll-behavior-x: contain;
   overflow-x: hidden;
 }
-.atnet-stage-all {
+.gemini-stage-all {
   max-height: none;
 }
-.atnet-canvas {
+.gemini-canvas {
   position: relative;
   min-height: 140px;
   margin: 0 auto;
 }
-.atnet-links {
+.gemini-links {
   position: absolute;
   inset: 0;
   pointer-events: none;
 }
-.atnet-link {
+.gemini-link {
   fill: none;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -371,19 +371,19 @@ export const agentNetworkStyles = String.raw`
   stroke-opacity: .42;
   transition: stroke-opacity .2s ease, filter .2s ease;
 }
-.atnet-link-live {
+.gemini-link-live {
   stroke-width: 2px;
   stroke-opacity: .82;
   stroke-dasharray: 4 5;
-  animation: atnet-dash 1.1s linear infinite;
+  animation: gemini-dash 1.1s linear infinite;
 }
-.atnet-focus .atnet-link {
+.gemini-focus .gemini-link {
   stroke-opacity: .1;
 }
-.atnet-focus .atnet-link-on .atnet-link {
+.gemini-focus .gemini-link-on .gemini-link {
   stroke-opacity: .95;
 }
-.atnet-node {
+.gemini-node {
   position: absolute;
   box-sizing: border-box;
   display: flex;
@@ -391,13 +391,13 @@ export const agentNetworkStyles = String.raw`
   overflow: hidden;
   padding: 7px 9px;
   border: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2));
-  border-top: 2px solid var(--atnet-state-color);
+  border-top: 2px solid var(--gemini-state-color);
   border-radius: 10px;
   background:
     linear-gradient(118deg,
-      color-mix(in srgb, var(--atnet-state-color) 9%, transparent),
+      color-mix(in srgb, var(--gemini-state-color) 9%, transparent),
       transparent 52%,
-      color-mix(in srgb, var(--atnet-state-color) 10%, transparent)),
+      color-mix(in srgb, var(--gemini-state-color) 10%, transparent)),
     color-mix(in srgb, var(--dsw-alias-bg-layer-2) 65%, var(--dsw-alias-bg-layer-1));
   box-shadow: 0 1px 2px color-mix(in srgb, var(--color-neutral-500) 10%, transparent);
   color: var(--dsw-alias-label-primary);
@@ -405,40 +405,40 @@ export const agentNetworkStyles = String.raw`
   cursor: pointer;
   transition: opacity .2s ease, transform .2s ease, border-color .2s ease, box-shadow .2s ease, background .2s ease;
 }
-.atnet-node:hover, .atnet-node:focus-visible, .atnet-node-hover {
-  border-color: color-mix(in srgb, var(--atnet-state-color) 28%, var(--dsw-alias-border-l2));
-  border-top-color: var(--atnet-state-color);
+.gemini-node:hover, .gemini-node:focus-visible, .gemini-node-hover {
+  border-color: color-mix(in srgb, var(--gemini-state-color) 28%, var(--dsw-alias-border-l2));
+  border-top-color: var(--gemini-state-color);
   background:
     linear-gradient(118deg,
-      color-mix(in srgb, var(--atnet-state-color) 12%, transparent),
+      color-mix(in srgb, var(--gemini-state-color) 12%, transparent),
       transparent 52%,
-      color-mix(in srgb, var(--atnet-state-color) 13%, transparent)),
+      color-mix(in srgb, var(--gemini-state-color) 13%, transparent)),
     color-mix(in srgb, var(--dsw-alias-bg-layer-2) 55%, var(--dsw-alias-bg-layer-1));
   box-shadow: 0 2px 10px color-mix(in srgb, var(--color-neutral-500) 18%, transparent);
   transform: translateY(-1px);
 }
-.atnet-node-compact {
+.gemini-node-compact {
   padding: 5px 7px;
   border-radius: 8px;
 }
-.atnet-node:focus-visible {
+.gemini-node:focus-visible {
   outline: 2px solid var(--dsw-alias-brand-primary, var(--color-blue-500));
   outline-offset: 1px;
 }
-.atnet-focus .atnet-node:not(.atnet-node-connected) {
+.gemini-focus .gemini-node:not(.gemini-node-connected) {
   opacity: .45;
 }
-.atnet-node-current {
+.gemini-node-current {
   border-color: color-mix(in srgb, var(--dsw-alias-brand-primary, var(--color-blue-500)) 55%, var(--dsw-alias-border-l2));
-  border-top-color: var(--atnet-state-color);
+  border-top-color: var(--gemini-state-color);
 }
-.atnet-node-head {
+.gemini-node-head {
   display: flex;
   align-items: flex-start;
   gap: 6px;
   min-width: 0;
 }
-.atnet-avatar {
+.gemini-avatar {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -449,7 +449,7 @@ export const agentNetworkStyles = String.raw`
   font-size: 9px;
   font-weight: 700;
 }
-.atnet-node-label {
+.gemini-node-label {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -459,7 +459,7 @@ export const agentNetworkStyles = String.raw`
   font-weight: 650;
   line-height: 1.35;
 }
-.atnet-self {
+.gemini-self {
   flex: none;
   padding: 0 5px;
   border: 1px solid var(--dsw-alias-border-l1);
@@ -468,7 +468,7 @@ export const agentNetworkStyles = String.raw`
   font-size: 9px;
   line-height: 1.6;
 }
-.atnet-node-metric {
+.gemini-node-metric {
   display: flex;
   align-items: baseline;
   gap: 6px;
@@ -476,18 +476,18 @@ export const agentNetworkStyles = String.raw`
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.atnet-node-billed {
+.gemini-node-billed {
   color: var(--dsw-alias-label-secondary);
   font-size: 10px;
 }
-.atnet-node-ledger {
+.gemini-node-ledger {
   margin-left: auto;
   color: var(--dsw-alias-label-secondary);
   font-size: 10px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.atnet-bar {
+.gemini-bar {
   display: flex;
   height: 6px;
   margin-top: 7px;
@@ -495,12 +495,12 @@ export const agentNetworkStyles = String.raw`
   border-radius: 4px;
   background: color-mix(in srgb, var(--dsw-alias-label-secondary) 16%, transparent);
 }
-.atnet-bar i {
+.gemini-bar i {
   display: block;
   height: 100%;
   min-width: 1px;
 }
-.atnet-node-meta {
+.gemini-node-meta {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
@@ -511,30 +511,30 @@ export const agentNetworkStyles = String.raw`
   font-size: 10px;
   font-variant-numeric: tabular-nums;
 }
-.atnet-node-meta span {
+.gemini-node-meta span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.atnet-empty, .atnet-error {
+.gemini-empty, .gemini-error {
   padding: 18px 8px;
   color: var(--dsw-alias-label-secondary);
   font-size: 11px;
   line-height: 1.5;
   text-align: center;
 }
-.atnet-error {
+.gemini-error {
   color: var(--dsw-alias-state-error-primary, var(--color-red-500));
 }
-@keyframes atnet-dash {
+@keyframes gemini-dash {
   to { stroke-dashoffset: -18; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .atnet-link-live {
+  .gemini-link-live {
     animation: none;
   }
-  .atnet-node {
+  .gemini-node {
     transition: none;
   }
 }

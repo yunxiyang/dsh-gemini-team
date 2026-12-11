@@ -4,7 +4,7 @@ export interface CastorReport {
   readonly text: string
 }
 
-const header = /\bTeam (report-msg|report-close(?: \((result|failure)\))?)\n\n/
+const header = /\bCastor (report-msg|report-close(?: \((result|failure)\))?)\n\n/
 
 export function parseCastorReportText(content: string): CastorReport | null {
   const match = header.exec(content)

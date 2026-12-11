@@ -10,7 +10,7 @@ import { estimateReplayStateTokens } from '../compaction/source.ts'
 
 declare module '@deepseek-ai/dsh-session-projection/types' {
   interface SessionProjectionMap {
-    archTeamReplayContext: number
+    geminiReplayContext: number
   }
 }
 
@@ -26,11 +26,11 @@ interface ReplayContextState {
 }
 
 type ReplayContextProjectionDefinition = Omit<
-  ProjectionDefinition<'archTeamReplayContext', ReplayContextState>,
+  ProjectionDefinition<'geminiReplayContext', ReplayContextState>,
   'wire'
 > & {
   readonly wire: NonNullable<
-    ProjectionDefinition<'archTeamReplayContext', ReplayContextState>['wire']
+    ProjectionDefinition<'geminiReplayContext', ReplayContextState>['wire']
   >
 }
 
@@ -52,7 +52,7 @@ function replayTokensOf(event: SessionEvent): number {
 }
 
 export const replayContextProjectionDefinition: ReplayContextProjectionDefinition = {
-  key: 'archTeamReplayContext',
+  key: 'geminiReplayContext',
   stateVersion: 1,
   stateSchema: replayContextStateSchema,
   init: (): ReplayContextState => ({ totalTokens: 0, surfaceSeqs: [], entries: [] }),

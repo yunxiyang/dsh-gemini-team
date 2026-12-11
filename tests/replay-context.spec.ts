@@ -50,6 +50,10 @@ function replacementEvent(seq: number, start: number, end: number): SessionEvent
 }
 
 describe('pollux replay context projection', () => {
+  it('uses a projection key owned by the gemini team', () => {
+    expect(replayContextProjectionDefinition.key).toBe('geminiReplayContext')
+  })
+
   it('adds encrypted replay state from visible assistant messages', () => {
     const definition = replayContextProjectionDefinition
     const empty = definition.init({} as never, SessionLogOffset(0))

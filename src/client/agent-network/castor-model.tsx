@@ -178,11 +178,11 @@ export function CastorModelPicker({ model, castorSessionId, currentSessionId }: 
 
   if (loadState !== 'ready' || choices === null) {
     return (
-      <div className="cm-model-row" data-castor-model data-castor-session={castor?.sessionId ?? ''}>
-        <span className="cm-model-caption">Castor 模型</span>
+      <div className="gemini-model-row" data-castor-model data-castor-session={castor?.sessionId ?? ''}>
+        <span className="gemini-model-caption">Castor 模型</span>
         <button
           type="button"
-          className="cm-model-current"
+          className="gemini-model-current"
           disabled={busy || loadState === 'loading'}
           onClick={() => { void load() }}
         >
@@ -190,14 +190,14 @@ export function CastorModelPicker({ model, castorSessionId, currentSessionId }: 
             ? '正在读取模型…'
             : busy ? '切换中…' : castor?.selection || '选择模型'}
         </button>
-        {failure === null ? null : <div className="cm-model-failure" role="alert">{failure}</div>}
+        {failure === null ? null : <div className="gemini-model-failure" role="alert">{failure}</div>}
       </div>
     )
   }
 
   return (
-    <div className="cm-model-list" role="group" aria-label="Castor 模型">
-      <div className="cm-model-list-title">
+    <div className="gemini-model-list" role="group" aria-label="Castor 模型">
+      <div className="gemini-model-list-title">
         <span>Castor 模型</span>
         <button type="button" onClick={() => {
           setChoices(null)
@@ -208,7 +208,7 @@ export function CastorModelPicker({ model, castorSessionId, currentSessionId }: 
         <button
           key={choice.id}
           type="button"
-          className="cm-model-option"
+          className="gemini-model-option"
           disabled={busy}
           data-selected={selected !== null && choice.provider === selected.provider && choice.model === selected.model}
           onClick={() => select(choice)}
@@ -216,7 +216,7 @@ export function CastorModelPicker({ model, castorSessionId, currentSessionId }: 
           {choice.label}
         </button>
       ))}
-      {failure === null ? null : <span className="cm-model-failure" role="alert">{failure}</span>}
+      {failure === null ? null : <span className="gemini-model-failure" role="alert">{failure}</span>}
     </div>
   )
 }

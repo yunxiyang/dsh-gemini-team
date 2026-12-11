@@ -24,11 +24,11 @@ function failureOf(value: unknown): string {
   return typeof error?.message === 'string' ? error.message : '强制恢复失败'
 }
 
-function useTeamSession(sessionId: string | undefined): boolean {
+function useTeamSession(sessionId: string | undefined, enabled: boolean): boolean {
   const [available, setAvailable] = useState(false)
   useEffect(() => {
     setAvailable(false)
-    if (sessionId === undefined || sessionId === '') return undefined
+    if (!enabled || sessionId === undefined || sessionId === '') return undefined
     const controller = new AbortController()
     let disposed = false
     void fetch(STATE_ROUTE, {
@@ -46,12 +46,18 @@ function useTeamSession(sessionId: string | undefined): boolean {
       disposed = true
       controller.abort()
     }
-  }, [sessionId])
+  }, [enabled, sessionId])
   return available
 }
 
-export function TeamRecoveryAction({ sessionId }: { sessionId?: string | undefined }): ReactNode {
-  const available = useTeamSession(sessionId)
+export function TeamRecoveryAction({
+  sessionId,
+  enabled = true,
+}: {
+  sessionId?: string | undefined
+  enabled?: boolean
+}): ReactNode {
+  const available = useTeamSession(sessionId, enabled)
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -90,7 +96,7 @@ export function TeamRecoveryAction({ sessionId }: { sessionId?: string | undefin
       <Tooltip label="强制恢复团队" side="top" portal>
         <button
           type="button"
-          className="atnet-recovery-button"
+          className="gemini-recovery-button"
           aria-label="强制恢复团队"
           disabled={busy}
           onClick={() => {
@@ -99,7 +105,7 @@ export function TeamRecoveryAction({ sessionId }: { sessionId?: string | undefin
           }}
         >
           {busy
-            ? <IconLoadingOutlineRegular size={14} className="atnet-recovery-spin" />
+            ? <IconLoadingOutlineRegular size={14} className="gemini-recovery-spin" />
             : <IconRefreshOutlineRegular size={14} />}
         </button>
       </Tooltip>
@@ -120,8 +126,8 @@ export function TeamRecoveryAction({ sessionId }: { sessionId?: string | undefin
         )}
       >
         {error === null
-          ? <p className="atnet-recovery-hint">恢复后可以从当前会话继续发起新的团队工作。</p>
-          : <p className="atnet-recovery-error" role="alert">{error}</p>}
+          ? <p className="gemini-recovery-hint">恢复后可以从当前会话继续发起新的团队工作。</p>
+          : <p className="gemini-recovery-error" role="alert">{error}</p>}
       </Modal>
       {toast === null ? null : (
         <Toast

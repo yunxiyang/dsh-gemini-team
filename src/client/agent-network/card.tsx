@@ -97,7 +97,7 @@ export function AgentNetworkPanel({ ctx, sessionId, compact = false }: AgentNetw
   }, [face, sessionId])
 
   if (result.error !== null) {
-    return <div className="atnet-error" role="alert">{result.error}</div>
+    return <div className="gemini-error" role="alert">{result.error}</div>
   }
   return (
     <AgentNetworkCard
@@ -277,36 +277,36 @@ export function AgentNetworkCard({
 
   return (
     <section
-      className={'atnet-card atnet-network-' + networkState + (framed ? '' : ' atnet-card-unframed')}
-      aria-label="Agent 网络"
-      data-agent-network-card
-      data-agent-state={networkState}
+      className={'gemini-card gemini-network-' + networkState + (framed ? '' : ' gemini-card-unframed')}
+      aria-label="双子网络"
+      data-gemini-network-card
+      data-gemini-agent-state={networkState}
     >
-      <div className="atnet-card-title">
-        <span className="atnet-card-title-text">
+      <div className="gemini-card-title">
+        <span className="gemini-card-title-text">
           <IconWorkspaceTreeOutlineRegular size={14} />
-          Agent 网络
+          双子网络
         </span>
-        <span className="atnet-card-sub">当前 Agent 与子 Agent 的实时上下文 · 点击节点打开会话</span>
+        <span className="gemini-card-sub">当前 Agent 与子 Agent 的实时上下文 · 点击节点打开会话</span>
       </div>
       <CastorModelPicker
         model={model ?? null}
         castorSessionId={castorSessionId}
         currentSessionId={sessionId}
       />
-      <div className="atnet-chips">
-        <span className="atnet-chip">{forest?.nodes.length ?? 0} 个 Agent</span>
-        <span className={'atnet-chip' + (running > 0 ? ' atnet-chip-on' : '')}>{running} 个运行中</span>
-        {totalTokens > 0 ? <span className="atnet-chip">上下文合计 {compactNumber(totalTokens)}</span> : null}
+      <div className="gemini-chips">
+        <span className="gemini-chip">{forest?.nodes.length ?? 0} 个 Agent</span>
+        <span className={'gemini-chip' + (running > 0 ? ' gemini-chip-on' : '')}>{running} 个运行中</span>
+        {totalTokens > 0 ? <span className="gemini-chip">上下文合计 {compactNumber(totalTokens)}</span> : null}
         {forest?.waitingUser === true
-          ? <span className="atnet-chip atnet-chip-waiting-user">waiting user</span>
+          ? <span className="gemini-chip gemini-chip-waiting-user">waiting user</span>
           : running > 0
-            ? <span className="atnet-chip atnet-chip-working">working</span>
+            ? <span className="gemini-chip gemini-chip-working">working</span>
             : null}
         {forest !== null && forest.nodes.length > 7 ? (
           <button
             type="button"
-            className="atnet-chip atnet-toggle"
+            className="gemini-chip gemini-toggle"
             aria-expanded={expanded}
             onClick={() => setExpanded(value => !value)}
           >
@@ -315,7 +315,7 @@ export function AgentNetworkCard({
         ) : null}
       </div>
       {showLegend ? (
-        <div className="atnet-legend">
+        <div className="gemini-legend">
           <span><i style={{ background: 'var(--color-indigo-500)' }} />系统提示词</span>
           <span><i style={{ background: 'var(--color-amber-500)' }} />工具定义</span>
           <span><i style={{ background: 'var(--color-green-500)' }} />用户消息</span>
@@ -323,16 +323,16 @@ export function AgentNetworkCard({
           <span><i style={{ background: 'var(--color-orange-500)' }} />技能注入</span>
           <span><i style={{ background: 'var(--color-blue-500)' }} />助手消息</span>
           <span><i style={{ background: 'var(--color-teal-500)' }} />工具结果</span>
-          <span><i className="atnet-free" />空闲窗口</span>
-          <span><i className="atnet-edge" />运行中</span>
+          <span><i className="gemini-free" />空闲窗口</span>
+          <span><i className="gemini-edge" />运行中</span>
         </div>
       ) : null}
-      <div ref={stageRef} className={'atnet-stage' + (expanded ? ' atnet-stage-all' : '')}>
+      <div ref={stageRef} className={'gemini-stage' + (expanded ? ' gemini-stage-all' : '')}>
         {forest === null || layout === null ? (
-          <div className="atnet-empty">{sessionId === undefined ? '打开一个团队会话' : emptyText}</div>
+          <div className="gemini-empty">{sessionId === undefined ? '打开一个团队会话' : emptyText}</div>
         ) : (
-          <div className={'atnet-canvas' + (focus !== null ? ' atnet-focus' : '')} style={{ width, height: layout.height }}>
-            <svg className="atnet-links" width={width} height={layout.height} viewBox={`0 0 ${width} ${layout.height}`}>
+          <div className={'gemini-canvas' + (focus !== null ? ' gemini-focus' : '')} style={{ width, height: layout.height }}>
+            <svg className="gemini-links" width={width} height={layout.height} viewBox={`0 0 ${width} ${layout.height}`}>
               {forest.edges.map((edge, edgeIndex) => {
                 const from = layout.points.find(point => point.node.id === edge.from)
                 const to = layout.points.find(point => point.node.id === edge.to)
@@ -345,10 +345,10 @@ export function AgentNetworkCard({
                     { ...to, y: to.y },
                   )
                 return (
-                  <g key={`${edge.from}-${edge.to}`} className={on ? 'atnet-link-on' : undefined}>
+                  <g key={`${edge.from}-${edge.to}`} className={on ? 'gemini-link-on' : undefined}>
                     <path
                       d={path}
-                      className={'atnet-link' + (edge.running ? ' atnet-link-live' : '')}
+                      className={'gemini-link' + (edge.running ? ' gemini-link-live' : '')}
                       stroke={hueOf(to.node)}
                     />
                   </g>
@@ -404,19 +404,19 @@ function AgentNodeCard({
   const meta = [compactDuration(node.durationMs), node.steps > 0 ? `${node.steps} 步` : ''].filter(Boolean).join(' · ')
   return (
     <div
-      className={'atnet-node'
-        + ` atnet-node-${node.runtimeState}`
-        + (compact ? ' atnet-node-compact' : '')
-        + (node.current ? ' atnet-node-current' : '')
-        + (hovered ? ' atnet-node-hover' : '')
-        + (connected ? ' atnet-node-connected' : '')}
+      className={'gemini-node'
+        + ` gemini-node-${node.runtimeState}`
+        + (compact ? ' gemini-node-compact' : '')
+        + (node.current ? ' gemini-node-current' : '')
+        + (hovered ? ' gemini-node-hover' : '')
+        + (connected ? ' gemini-node-connected' : '')}
       style={{
         left: x - width / 2,
         top: y,
         width,
         height: compact ? COMPACT_H : CARD_H,
-        '--atnet-hue': hue,
-        '--atnet-state-color': stateColor,
+        '--gemini-hue': hue,
+        '--gemini-state-color': stateColor,
       } as CSSProperties}
       role="button"
       tabIndex={0}
@@ -433,25 +433,25 @@ function AgentNodeCard({
       onFocus={() => onHover(node.id)}
       onBlur={() => onHover(null)}
     >
-      <div className="atnet-node-head">
-        <span className="atnet-avatar" style={{ background: `color-mix(in srgb, ${hue} 16%, transparent)`, color: hue }}>
+      <div className="gemini-node-head">
+        <span className="gemini-avatar" style={{ background: `color-mix(in srgb, ${hue} 16%, transparent)`, color: hue }}>
           {initialsOf(node.label)}
         </span>
         {node.running || node.completed ? <StateDot state={node.running ? 'ongoing' : 'done'} size={10} /> : null}
-        <span className="atnet-node-label" title={node.label}>{node.label}</span>
-        {node.current ? <span className="atnet-self">当前</span> : null}
+        <span className="gemini-node-label" title={node.label}>{node.label}</span>
+        {node.current ? <span className="gemini-self">当前</span> : null}
       </div>
-      <div className="atnet-node-metric">
+      <div className="gemini-node-metric">
         <span>{node.tokens > 0 ? compactNumber(node.tokens) : '—'}</span>
-        {node.billed > 0 ? <span className="atnet-node-billed">{compactNumber(node.billed)} billed</span> : null}
-        <span className="atnet-node-ledger">账本 {ledgerLabelOf(node.ledgerBalance)}</span>
+        {node.billed > 0 ? <span className="gemini-node-billed">{compactNumber(node.billed)} billed</span> : null}
+        <span className="gemini-node-ledger">账本 {ledgerLabelOf(node.ledgerBalance)}</span>
       </div>
-      <div className="atnet-bar" aria-label="上下文构成">
+      <div className="gemini-bar" aria-label="上下文构成">
         {total > 0 ? node.parts.map(part => (
           <i key={part.key} style={{ background: part.color, width: `${percent === null ? 0 : (part.value / total) * percent}%` }} />
-        )) : percent !== null ? <i className="atnet-bar-fill" style={{ width: `${percent}%` }} /> : null}
+        )) : percent !== null ? <i className="gemini-bar-fill" style={{ width: `${percent}%` }} /> : null}
       </div>
-      <div className="atnet-node-meta">
+      <div className="gemini-node-meta">
         <span>{meta || '尚无运行记录'}</span>
         {percent !== null ? <strong>{percent}%</strong> : null}
       </div>

@@ -1,7 +1,6 @@
 import { useMemo, type ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import { MarkdownText, type MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives'
-import type {} from '@deepseek-ai/dsh-client-ui-commands/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ConversationNodeDefinition } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
@@ -65,12 +64,20 @@ function userDisplayEvent(event: unknown): UserDisplayEvent | undefined {
     : undefined
 }
 
+type SessionProjectionReader = {
+  (key: 'contextPressure'): ContextPressureValue | undefined
+  (key: 'geminiReplayContext'): number | undefined
+  (key: 'agentPreset'): string | null | undefined
+}
+
 interface TabProps {
   sessionId?: string | undefined
+  useProjection: SessionProjectionReader
 }
 
 interface SessionHeaderActionProps {
   sessionId: string
+  useProjection: SessionProjectionReader
 }
 
 type ContextPressureValue = {
@@ -78,14 +85,9 @@ type ContextPressureValue = {
   contextWindow?: number
 }
 
-type ContextProjectionReader = {
-  (key: 'contextPressure'): ContextPressureValue | undefined
-  (key: 'archTeamReplayContext'): number | undefined
-}
-
 interface InputRightProps {
   sessionId: string
-  useProjection: ContextProjectionReader
+  useProjection: SessionProjectionReader
 }
 
 interface TerminalDisplayViewProps {
@@ -104,7 +106,7 @@ interface CastorReportViewProps {
 
 export const name = 'gemini-team-agent-network'
 
-export const inject = ['commandUi', 'sessions', 'slots', 'sidebarRightTabs', 'uiConversation']
+export const inject = ['sessions', 'slots', 'sidebarRightTabs', 'uiConversation']
 
 interface ClientContext extends Context {
   slots: {
@@ -183,7 +185,7 @@ function useMarkdownLabels(t?: (key: string, params?: Record<string, unknown>) =
 function TerminalDisplayView({ node, t }: TerminalDisplayViewProps) {
   const labels = useMarkdownLabels(t)
   return (
-    <div className="atnet-assistant-display" role="article">
+    <div className="gemini-assistant-display" role="article">
       <MarkdownText text={node.data.text} labels={labels} />
     </div>
   )
@@ -241,8 +243,8 @@ function CastorReportView({ node, t }: CastorReportViewProps) {
     ? 'Castor中间报告'
     : node.data.outcome === 'failure' ? 'Castor最终报告 · 未完成' : 'Castor最终报告'
   return (
-    <div className="atnet-castor-report" role="article">
-      <div className="atnet-castor-report-title">{title}</div>
+    <div className="gemini-castor-report" role="article">
+      <div className="gemini-castor-report-title">{title}</div>
       <MarkdownText text={node.data.text} labels={labels} />
     </div>
   )
@@ -259,15 +261,18 @@ function compactTokens(value: number): string {
 function ActualContextMeter({
   useProjection,
 }: {
-  useProjection: ContextProjectionReader
+  useProjection: SessionProjectionReader
 }): ReactNode {
+  const preset = useProjection('agentPreset')
   const pressure = useProjection('contextPressure')
-  const replayTokens = useProjection('archTeamReplayContext') ?? 0
+  const replayTokens = useProjection('geminiReplayContext') ?? 0
   const pressureTokens = pressure?.pressureTokens
   const usedTokens = pressureTokens === undefined ? undefined : pressureTokens + replayTokens
   const contextWindow = pressure?.contextWindow
 
   if (
+    preset !== 'pollux'
+    ||
     usedTokens === undefined
     || contextWindow === undefined
     || contextWindow <= 0
@@ -284,7 +289,7 @@ function ActualContextMeter({
 
   return (
     <span
-      className="atnet-actual-context"
+      className="gemini-actual-context"
       title={title}
       aria-label={title}
     >
@@ -293,6 +298,50 @@ function ActualContextMeter({
       <strong>{percent}%</strong>
     </span>
   )
+}
+
+function isGeminiPreset(preset: string | null | undefined): boolean {
+  return preset === 'pollux' || preset === 'castor'
+}
+
+function GeminiNetworkTab({
+  ctx,
+  sessionId,
+  useProjection,
+}: {
+  ctx: ClientContext
+  sessionId?: string | undefined
+  useProjection: SessionProjectionReader
+}): ReactNode {
+  const preset = useProjection('agentPreset')
+  if (!isGeminiPreset(preset)) return null
+  return (
+    <div className="gemini-panel">
+      <AgentNetworkPanel ctx={ctx} sessionId={sessionId} compact />
+    </div>
+  )
+}
+
+function GeminiSessionStatus({
+  sessionId,
+  useProjection,
+}: {
+  sessionId: string
+  useProjection: SessionProjectionReader
+}): ReactNode {
+  const preset = useProjection('agentPreset')
+  return <SessionStatusAction sessionId={sessionId} enabled={isGeminiPreset(preset)} />
+}
+
+function GeminiTeamRecovery({
+  sessionId,
+  useProjection,
+}: {
+  sessionId: string
+  useProjection: SessionProjectionReader
+}): ReactNode {
+  const preset = useProjection('agentPreset')
+  return <TeamRecoveryAction sessionId={sessionId} enabled={isGeminiPreset(preset)} />
 }
 
 function installStyles(): () => void {
@@ -321,25 +370,29 @@ export function apply(raw: Context): void {
   ctx.effect(() => ctx.sidebarRightTabs.register({
     id: TAB_ID,
     kind: TAB_KIND,
-    title: () => 'Agent 网络',
+    title: () => '双子网络',
     guide: [{
       id: TAB_ID,
-      order: 40,
-      title: () => 'Agent 网络',
-      description: () => '在聊天右侧观察团队 Agent、上下文和运行状态。',
+      order: 41,
+      title: () => '双子网络',
+      description: () => '在聊天右侧观察 Pollux、Castor、上下文和运行状态。',
     }],
   }), 'gemini-team-agent-network: tab type')
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
     { name: 'sidebar.right.pane.tab', key: TAB_ID },
     (props: TabProps) => (
-      <div className="atnet-panel">
-        <AgentNetworkPanel ctx={ctx} sessionId={props.sessionId} compact />
-      </div>
+      <GeminiNetworkTab
+        ctx={ctx}
+        sessionId={props.sessionId}
+        useProjection={props.useProjection}
+      />
     ),
   )), 'gemini-team-agent-network: tab body')
   ctx.effect(() => ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register(
     { name: 'conversation.session.header.actions', id: 'gemini-team-session-status', order: 15 },
-    (props: SessionHeaderActionProps) => <SessionStatusAction sessionId={props.sessionId} />,
+    (props: SessionHeaderActionProps) => (
+      <GeminiSessionStatus sessionId={props.sessionId} useProjection={props.useProjection} />
+    ),
   )), 'gemini-team-agent-network: session header status')
   ctx.effect(() => ctx.slots.inject('conversation.input.right', () => ctx.slots.register(
     { name: 'conversation.input.right', id: 'gemini-team-actual-context', order: -10 },
@@ -347,7 +400,9 @@ export function apply(raw: Context): void {
   )), 'gemini-team-agent-network: actual context')
   ctx.effect(() => ctx.slots.inject('conversation.input.right', () => ctx.slots.register(
     { name: 'conversation.input.right', id: 'gemini-team-recovery', order: 15 },
-    (props: InputRightProps) => <TeamRecoveryAction sessionId={props.sessionId} />,
+    (props: InputRightProps) => (
+      <GeminiTeamRecovery sessionId={props.sessionId} useProjection={props.useProjection} />
+    ),
   )), 'gemini-team-agent-network: input recovery')
   ctx.effect(() => ctx.slots.inject('conversation.chat.node', () => ctx.slots.register(
     { name: 'conversation.chat.node', key: 'gemini-team-display' },

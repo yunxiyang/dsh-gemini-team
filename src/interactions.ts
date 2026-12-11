@@ -103,14 +103,14 @@ export class Interactions {
     const team = await this.castorTeam(exec)
     this.assertActive(team)
     this.assertOpenPolluxWork(team)
-    await this.sendText(exec.agent!, SessionId(team.rootId), `Team report-msg\n\n${input.content}`, exec.signal)
+    await this.sendText(exec.agent!, SessionId(team.rootId), `Castor report-msg\n\n${input.content}`, exec.signal)
   }
 
   async reportPolluxResult(exec: ToolRunContext, input: { content: string }): Promise<void> {
     const team = await this.castorTeam(exec)
     this.assertActive(team)
     this.assertOpenPolluxWork(team)
-    await this.sendText(exec.agent!, SessionId(team.rootId), `Team report-close (result)\n\n${input.content}`, exec.signal)
+    await this.sendText(exec.agent!, SessionId(team.rootId), `Castor report-close (result)\n\n${input.content}`, exec.signal)
     await this.ledger.record(team.rootId, 'castor', 'pollux', 'work')
   }
 
@@ -118,7 +118,7 @@ export class Interactions {
     const team = await this.castorTeam(exec)
     this.assertActive(team)
     this.assertOpenPolluxWork(team)
-    await this.sendText(exec.agent!, SessionId(team.rootId), `Team report-close (failure)\n\n${input.content}`, exec.signal)
+    await this.sendText(exec.agent!, SessionId(team.rootId), `Castor report-close (failure)\n\n${input.content}`, exec.signal)
     await this.ledger.record(team.rootId, 'castor', 'pollux', 'work')
   }
 
