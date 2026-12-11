@@ -21,7 +21,7 @@ function recordOf(value: unknown): Record<string, unknown> | null {
 function failureOf(value: unknown): string {
   const root = recordOf(value)
   const error = recordOf(root?.error)
-  return typeof error?.message === 'string' ? error.message : '强制恢复失败'
+  return typeof error?.message === 'string' ? error.message : '强制停止失败'
 }
 
 function useTeamSession(sessionId: string | undefined, enabled: boolean): boolean {
@@ -83,7 +83,7 @@ export function TeamRecoveryAction({
       const body: unknown = await response.json()
       if (!response.ok || recordOf(body)?.ok !== true) throw new Error(failureOf(body))
       setOpen(false)
-      setToast(previous => ({ text: '团队已恢复到无工作状态', seq: (previous?.seq ?? 0) + 1 }))
+      setToast(previous => ({ text: '团队已停止', seq: (previous?.seq ?? 0) + 1 }))
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason))
     } finally {
@@ -93,11 +93,11 @@ export function TeamRecoveryAction({
 
   return (
     <>
-      <Tooltip label="强制恢复团队" side="top" portal>
+      <Tooltip label="强制停止" side="top" portal>
         <button
           type="button"
           className="gemini-recovery-button"
-          aria-label="强制恢复团队"
+          aria-label="强制停止"
           disabled={busy}
           onClick={() => {
             setError(null)
@@ -112,7 +112,7 @@ export function TeamRecoveryAction({
       <Modal
         open={open}
         onClose={close}
-        title="强制恢复团队"
+        title="强制停止"
         closeLabel="关闭"
         tone="warning"
         description="这会停止 Pollux 和 Castor 的运行中任务，取消等待中的提问，并清空团队账本。会话和历史记录会保留。"
@@ -120,13 +120,13 @@ export function TeamRecoveryAction({
           <>
             <Button variant="outline" disabled={busy} onClick={close}>取消</Button>
             <Button variant="primary" disabled={busy} onClick={() => { void recover() }}>
-              {busy ? '正在恢复' : '强制恢复'}
+              {busy ? '正在停止' : '强制停止'}
             </Button>
           </>
         )}
       >
         {error === null
-          ? <p className="gemini-recovery-hint">恢复后可以从当前会话继续发起新的团队工作。</p>
+          ? <p className="gemini-recovery-hint">停止后可以从当前会话继续发起新的团队工作。</p>
           : <p className="gemini-recovery-error" role="alert">{error}</p>}
       </Modal>
       {toast === null ? null : (
