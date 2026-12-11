@@ -1,6 +1,6 @@
 - id: subagent
   config:
-    maxDepth: 1
+    maxDepth: 2
 
 - insert:
     - id: gemini-team
