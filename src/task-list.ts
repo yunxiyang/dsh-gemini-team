@@ -1,6 +1,6 @@
 const activeTrueMarker = /\bactive["']?\s*:\s*true\b/gi
 
-/** Count the explicit active markers in the architect's natural-language task list. */
+/** Count the explicit active markers in the pollux's natural-language task list. */
 export function activeTaskCount(content: string): number {
   return content.match(activeTrueMarker)?.length ?? 0
 }

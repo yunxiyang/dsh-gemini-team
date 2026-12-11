@@ -1,71 +1,53 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentOptions } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-agent-team'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-subagent'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm/brand'
-import type { AgentOptions } from '@deepseek-ai/dsh-agent'
-import { memberRoles, specialistRoles, type MemberRole, type Snapshot } from './state/schema.ts'
+import type { PolluxSnapshot, Snapshot } from './state/schema.ts'
 import { StateStore } from './state/store.ts'
 import { presetId } from './roles.ts'
 import type { Role } from './roles.ts'
-import { teamModelOf } from './team-model.ts'
 
-export type ArchitectSnapshot = Extract<Snapshot, { role: 'architect' }>
-type ReadyTeam = Extract<ArchitectSnapshot['team'], { state: 'ready' }>
+export type { PolluxSnapshot }
 
-export const readyMessage = '成员会话已就绪。指挥官会通过分派把工作交给你；收到分派之前，你保持待命。'
+export const readyMessage = 'Castor 会话已就绪。接收 Pollux 的工作并直接执行。'
 
 export class TeamService {
   private readonly initializing = new Map<SessionId, Promise<void>>()
-  private readonly starting = new Map<SessionId, { rootId: SessionId; parentId: SessionId; role: MemberRole }>()
+  private readonly starting = new Map<SessionId, { rootId: SessionId; parentId: SessionId }>()
   private readonly verified = new WeakSet<Agent>()
 
   constructor(private readonly ctx: Context, private readonly store: StateStore) {}
 
-  async bindCreatedMember(agent: Agent, role: MemberRole): Promise<void> {
+  async bindCreatedCastor(agent: Agent): Promise<void> {
     const parentId = agent.session.header.parentSession
     const start = this.starting.get(agent.id)
     if (agent.session.header.origin !== 'subagent' || parentId === undefined) {
-      throw new Error(`Preset ${presetId(role)} belongs to a fixed arch-team member`)
+      throw new Error(`Preset ${presetId('castor')} requires a subagent Session`)
     }
-    if (!start) {
-      const prior = this.store.read(agent.session)
-      const rootId = prior?.role === role ? SessionId(prior.rootSessionId) : this.rootIdFromParent(role, parentId)
-      if (prior?.role === role && prior.rootSessionId === rootId) return
-      await this.store.withTeamLock(rootId, tx => tx.update(agent.session, current => current === null
-        ? { schemaVersion: 1, revision: 1, rootSessionId: rootId, sessionId: agent.id, role }
-        : current.role === role && current.rootSessionId === rootId ? current
-          : (() => { throw new Error(`Session ${agent.id}: inconsistent ${role} identity`) })()))
-      return
+    const parent = await this.store.readStored(parentId)
+    if (parent?.role !== 'pollux') throw new Error(`Session ${parentId}: Castor parent is not Pollux`)
+    const rootId = SessionId(parent.rootSessionId)
+    if (start !== undefined && (start.rootId !== rootId || start.parentId !== parentId)) {
+      throw new Error(`Session ${agent.id}: incorrect Castor parent or root`)
     }
-    if (start.role !== role || start.parentId !== parentId) throw new Error(`Session ${agent.id}: incorrect parent or preset`)
+    if (parent.castor !== undefined && parent.castor.childId !== agent.id) {
+      throw new Error(`Session ${agent.id}: Pollux is already bound to Castor ${parent.castor.childId}`)
+    }
     const prior = this.store.read(agent.session)
-    if (prior?.role === role && prior.rootSessionId === start.rootId) return
-    await this.store.withTeamLock(start.rootId, tx => tx.update(agent.session, () => ({
-      schemaVersion: 1, revision: 1, rootSessionId: start.rootId, sessionId: agent.id, role,
-    })))
+    if (prior?.role === 'castor' && prior.rootSessionId === rootId) return
+    await this.store.withTeamLock(rootId, tx => tx.update(agent.session, current => current === null
+      ? { schemaVersion: 1, revision: 1, rootSessionId: rootId, sessionId: agent.id, role: 'castor' }
+      : current.role === 'castor' && current.rootSessionId === rootId ? current
+        : (() => { throw new Error(`Session ${agent.id}: inconsistent Castor identity`) })()))
   }
 
-  isInitializingMember(id: SessionId): boolean {
+  isInitializingCastor(id: SessionId): boolean {
     return this.starting.has(id)
-  }
-
-  initializingRole(id: SessionId): MemberRole | undefined {
-    return this.starting.get(id)?.role
-  }
-
-  async initializeSpecialists(commander: Agent, signal: AbortSignal): Promise<void> {
-    const rootId = this.rootIdOf(commander)
-    const root = this.ctx.agents.get(rootId)
-    if (!root) throw new Error(`Session ${rootId}: architect is not live`)
-    for (const role of specialistRoles) {
-      signal.throwIfAborted()
-      await this.ensureMember(root, role, signal, commander)
-    }
   }
 
   async read(id: SessionId): Promise<Snapshot | null> {
@@ -77,31 +59,27 @@ export class TeamService {
     const state = this.store.read(agent.session)
     if (state) return SessionId(state.rootSessionId)
     const parentId = agent.session.header.parentSession
-    if (agent.session.header.origin !== 'subagent' || parentId === undefined) return agent.id
-    const parent = this.ctx.agents.get(parentId)
-    const parentState = parent ? this.store.read(parent.session) : this.store.read(parentId)
-    if (parentState) return SessionId(parentState.rootSessionId)
-    return parentId
+    return parentId ?? agent.id
   }
 
-  async contextOf(agent: Agent): Promise<{ role: Role; rootId: SessionId; root: ArchitectSnapshot; members: ReadyTeam['members'] }> {
+  async contextOf(agent: Agent): Promise<{ role: Role; rootId: SessionId; root: PolluxSnapshot }> {
     if (this.ctx.agents.get(agent.id) !== agent) throw new Error(`Session ${agent.id}: calling Agent is inactive`)
     const state = this.store.read(agent.session)
     if (!state || this.ctx.agentPresets.composedPreset(agent.ctx) !== presetId(state.role)) {
-      throw new Error(`Session ${agent.id}: arch-team role is unavailable`)
+      throw new Error(`Session ${agent.id}: gemini-team role is unavailable`)
     }
     const rootId = SessionId(state.rootSessionId)
-    const root = state.role === 'architect' ? state : await this.read(rootId)
-    if (root?.role !== 'architect') throw new Error(`Session ${agent.id}: team root is not architect`)
-    const expectedParent = state.role === 'architect' ? undefined : this.expectedParent(rootId, state.role)
-    const self = state.role === 'architect' ? undefined : root.team.members[state.role]
-    if (root.team.state !== 'ready'
-      || this.ctx.subagents.rootOf(agent).id !== rootId
-      || (state.role !== 'architect' && self?.childId !== agent.id)
-      || (expectedParent !== undefined && agent.session.header.parentSession !== expectedParent)) {
-      throw new Error(`Session ${agent.id}: fixed team membership could not be confirmed`)
+    const root = state.role === 'pollux' ? state : await this.read(rootId)
+    if (root?.role !== 'pollux') throw new Error(`Session ${agent.id}: team root is not Pollux`)
+    if (this.ctx.subagents.rootOf(agent).id !== rootId) {
+      throw new Error(`Session ${agent.id}: subagent root is not Pollux ${rootId}`)
     }
-    return { role: state.role, rootId, root, members: root.team.members }
+    if (state.role === 'castor') {
+      if (root.castor?.childId !== agent.id || agent.session.header.parentSession !== rootId) {
+        throw new Error(`Session ${agent.id}: Castor binding could not be confirmed`)
+      }
+    }
+    return { role: state.role, rootId, root }
   }
 
   ensureTeam(root: Agent, signal: AbortSignal): Promise<void> {
@@ -115,79 +93,52 @@ export class TeamService {
     return initialized
   }
 
-  async installArchitect(agent: Agent, signal: AbortSignal): Promise<void> {
+  async installPollux(agent: Agent, signal: AbortSignal): Promise<void> {
     if (this.store.read(agent.session) !== null) return
     await this.ctx.agentTeams.setEnabled(agent, true, signal)
     await this.store.withTeamLock(agent.id, tx => tx.update(agent.session, () => ({
-      schemaVersion: 1, revision: 1, rootSessionId: agent.id, sessionId: agent.id,
-      role: 'architect', activeTask: false, waitingUser: false, team: { state: 'initializing', members: {} },
+      schemaVersion: 1,
+      revision: 1,
+      rootSessionId: agent.id,
+      sessionId: agent.id,
+      role: 'pollux',
+      activeTask: false,
+      waitingUser: false,
     })))
   }
 
-  private rootSnapshot(root: Agent): ArchitectSnapshot {
+  private rootSnapshot(root: Agent): PolluxSnapshot {
     const current = this.store.read(root.session)
-    if (current?.role !== 'architect') throw new Error(`Session ${root.id}: missing arch-team root state`)
+    if (current?.role !== 'pollux') throw new Error(`Session ${root.id}: missing Pollux state`)
     return current
   }
 
   private async initialize(root: Agent, signal: AbortSignal): Promise<void> {
     if (this.ctx.subagents.rootOf(root) !== root) {
-      throw new Error(`Session ${root.id}: arch-team requires the live architect root`)
+      throw new Error(`Session ${root.id}: gemini-team requires the live Pollux root`)
     }
-    if (this.store.read(root.session) === null) {
-      await this.ctx.agentTeams.setEnabled(root, true, signal)
-      await this.store.withTeamLock(root.id, tx => tx.update(root.session, () => ({
-        schemaVersion: 1, revision: 1, rootSessionId: root.id, sessionId: root.id,
-        role: 'architect', activeTask: false, waitingUser: false, team: { state: 'initializing', members: {} },
-      })))
-    }
-    const team = this.rootSnapshot(root).team
-    if (team.state === 'ready') {
-      for (const role of memberRoles) {
-        const member = team.members[role]
-        if (!member) {
-          throw new Error(`Session ${root.id}: ready team is missing ${role}`)
-        }
-        await this.verifyMember(root, role, member, signal)
-      }
+    if (this.store.read(root.session) === null) await this.installPollux(root, signal)
+    const state = this.rootSnapshot(root)
+    if (state.castor?.messageId !== undefined) {
+      await this.verifyCastor(root, { childId: state.castor.childId, messageId: state.castor.messageId }, signal)
       return
     }
-    await this.ensureMember(root, 'commander', signal)
-    for (const role of specialistRoles) {
-      signal.throwIfAborted()
-      await this.ensureMember(root, role, signal)
-    }
-    await this.store.withTeamLock(root.id, tx => tx.update(root.session, previous => {
-      if (previous?.role !== 'architect') throw new Error(`Session ${root.id}: missing initialization state`)
-      const members = {} as ReadyTeam['members']
-      for (const role of memberRoles) members[role] = this.complete(previous.team.members[role])
-      return { ...previous, revision: previous.revision + 1, team: { state: 'ready', members } }
-    }))
+    await this.ensureCastor(root, signal)
   }
 
-  private complete(member: { childId: string; messageId?: string } | undefined): { childId: string; messageId: string } {
-    if (!member?.messageId) throw new Error('A fixed member is missing its initialization receipt')
-    return { childId: member.childId, messageId: member.messageId }
-  }
-
-  private async ensureMember(root: Agent, role: MemberRole, signal: AbortSignal, parentAgent?: Agent): Promise<void> {
-    const rootState = this.rootSnapshot(root)
-    const commander = rootState.team.members.commander
-      ? this.ctx.agents.get(SessionId(rootState.team.members.commander.childId))
-      : undefined
-    const existing = rootState.team.members[role]
-    if (existing && 'messageId' in existing) {
-      await this.verifyMember(root, role, existing, signal)
+  private async ensureCastor(root: Agent, signal: AbortSignal): Promise<void> {
+    const state = this.rootSnapshot(root)
+    const existing = state.castor
+    if (existing?.messageId !== undefined) {
+      await this.verifyCastor(root, { childId: existing.childId, messageId: existing.messageId }, signal)
       return
     }
     const childId = SessionId(existing?.childId ?? `session-${randomUUID()}`)
-    if (!existing) await this.saveMember(root, role, { childId })
-    const parent = role === 'commander' ? root : parentAgent
-    if (!parent) throw new Error(`Session ${root.id}: ${role} must be initialized during the commander turn`)
-    const matching = await this.findMember(root, role, childId, signal)
+    if (existing === undefined) await this.saveCastor(root, { childId })
+    const matching = await this.findCastor(root, childId, signal)
     const persisted = await this.ctx.sessionPersistence.stat(childId, { signal })
     if (matching !== (persisted !== undefined)) {
-      throw new Error(`Session ${root.id}: incomplete ${role} catalog and Session for ${childId}`)
+      throw new Error(`Session ${root.id}: incomplete Castor catalog and Session for ${childId}`)
     }
     let messageId: string
     if (matching) {
@@ -196,124 +147,90 @@ export class TeamService {
         && event.data.target === 'next-turn' && event.data.inserted.some(message =>
           message.content.length === 1 && message.content[0]?.type === 'text' && message.content[0].text === readyMessage))
       if (initial?.type !== 'agent/inbox/spliced' || initial.data.inserted.length !== 1) {
-        throw new Error(`Session ${childId}: missing ${role} initialization input`)
+        throw new Error(`Session ${childId}: missing Castor initialization input`)
       }
       messageId = initial.data.inserted[0]!.id
     } else {
-      this.starting.set(childId, { rootId: root.id, parentId: parent.id, role })
+      this.starting.set(childId, { rootId: root.id, parentId: root.id })
       try {
-        const liveCommander = role === 'commander'
-          ? parent
-          : this.commanderForSpecialist(root.id, parent.id, commander)
-        if (role === 'commander') this.pinInheritedModel(liveCommander)
-        const agentOptions = role === 'commander'
-          ? undefined
-          : agentOptionsOf(teamModelOf(liveCommander))
         const activation = await this.ctx.subagents.startActivation({
-          provider: 'spawn', childId, name: role, label: role, agentPreset: presetId(role), parent,
-          ...agentOptions === undefined ? {} : { agentOptions },
-          delivery: 'caller', prompt: [{ type: 'text', text: readyMessage }], signal,
+          provider: 'spawn',
+          childId,
+          name: 'castor',
+          label: 'castor',
+          agentPreset: presetId('castor'),
+          parent: root,
+          agentOptions: agentOptionsOf(root),
+          delivery: 'caller',
+          prompt: [{ type: 'text', text: readyMessage }],
+          signal,
         })
         const result = await activation.result
-        if (result.stopReason !== 'completed') throw new Error(`Session ${childId}: ${role} initialization stopped: ${result.stopReason}`)
+        if (result.stopReason !== 'completed') throw new Error(`Session ${childId}: Castor initialization stopped: ${result.stopReason}`)
         messageId = activation.messageId
       } finally {
         this.starting.delete(childId)
       }
-      if (!await this.ctx.sessions.flush(root.session)) throw new Error(`Session ${root.id}: member catalog durability unavailable`)
+      if (!await this.ctx.sessions.flush(root.session)) throw new Error(`Session ${root.id}: Castor durability unavailable`)
     }
-    const member = { childId, messageId }
-    await this.verifyMember(root, role, member, signal)
-    await this.saveMember(root, role, member)
+    const castor = { childId, messageId }
+    await this.verifyCastor(root, castor, signal)
+    await this.saveCastor(root, castor)
   }
 
-  private async findMember(root: Agent, role: MemberRole, childId: SessionId, signal: AbortSignal): Promise<boolean> {
+  private async findCastor(root: Agent, childId: SessionId, signal: AbortSignal): Promise<boolean> {
     const descendants = await this.ctx.subagents.listDescendants(root.id, signal)
-    const parentId = this.expectedParent(root.id, role)
-    const path = role === 'commander' ? role : `commander/${role}`
-    const matches = descendants.filter(row => row.id === childId || (row.parentId === parentId && row.path === path))
+    const matches = descendants.filter(row => row.id === childId || (row.parentId === root.id && row.path === 'castor'))
     if (matches.length === 0) return false
     const [candidate] = matches
     if (matches.length !== 1 || candidate?.kind !== 'child' || candidate.mode !== 'continuable'
-      || candidate.parentId !== parentId || candidate.id !== childId || candidate.name !== role) {
-      throw new Error(`Session ${root.id}: inconsistent ${role} member ${childId}`)
+      || candidate.parentId !== root.id || candidate.id !== childId || candidate.name !== 'castor') {
+      throw new Error(`Session ${root.id}: inconsistent Castor ${childId}`)
     }
     return true
   }
 
-  private async verifyMember(root: Agent, role: MemberRole, member: { childId: string; messageId: string }, signal: AbortSignal): Promise<void> {
-    const childId = SessionId(member.childId)
-    if (!await this.findMember(root, role, childId, signal)) throw new Error(`Session ${root.id}: missing ${role} catalog entry ${childId}`)
+  private async verifyCastor(
+    root: Agent,
+    castor: { childId: string; messageId: string },
+    signal: AbortSignal,
+  ): Promise<void> {
+    const childId = SessionId(castor.childId)
+    if (!await this.findCastor(root, childId, signal)) throw new Error(`Session ${root.id}: missing Castor catalog entry ${childId}`)
     const stored = await this.store.readStored(childId)
     using observation = await this.ctx.sessionQuery.observeSession(childId, { signal })
-    if (stored?.rootSessionId !== root.id || stored.role !== role || observation.header.parentSession !== this.expectedParent(root.id, role)
-      || observation.projections?.values.agentPreset !== presetId(role)
+    if (stored?.rootSessionId !== root.id || stored.role !== 'castor'
+      || observation.header.parentSession !== root.id
+      || observation.projections?.values.agentPreset !== presetId('castor')
       || !observation.events.some(event => event.type === 'agent/inbox/spliced'
-        && event.data.inserted.some(message => message.id === member.messageId))) {
-      throw new Error(`Session ${childId}: could not confirm persisted ${role} identity and initialization`)
+        && event.data.inserted.some(message => message.id === castor.messageId))) {
+      throw new Error(`Session ${childId}: could not confirm persisted Castor identity and initialization`)
     }
   }
 
-  private async saveMember(root: Agent, role: MemberRole, member: { childId: SessionId; messageId?: string }): Promise<void> {
+  private async saveCastor(root: Agent, castor: { childId: SessionId; messageId?: string }): Promise<void> {
     await this.store.withTeamLock(root.id, tx => tx.update(root.session, previous => {
-      if (previous?.role !== 'architect' || previous.team.state !== 'initializing') {
-        throw new Error(`Session ${root.id}: team initialization is not active`)
-      }
+      if (previous?.role !== 'pollux') throw new Error(`Session ${root.id}: missing Pollux state`)
       return {
-        ...previous, revision: previous.revision + 1,
-        team: { ...previous.team, members: { ...previous.team.members, [role]: member } },
+        ...previous,
+        revision: previous.revision + 1,
+        castor: { childId: castor.childId, ...castor.messageId === undefined ? {} : { messageId: castor.messageId } },
       }
     }))
   }
-
-  private expectedParent(rootId: SessionId, role: MemberRole): SessionId {
-    if (role === 'commander') return rootId
-    const root = this.store.read(rootId)
-    if (root?.role !== 'architect') throw new Error(`Team root ${rootId}: missing architect state`)
-    const commander = root.team.members.commander
-    if (!commander?.childId) throw new Error(`Team root ${rootId}: missing commander parent`)
-    return SessionId(commander.childId)
-  }
-
-  private commanderForSpecialist(rootId: SessionId, parentId: SessionId, commander: Agent | undefined): Agent {
-    if (commander === undefined) throw new Error(`Team ${rootId}: commander is unavailable`)
-    if (parentId !== commander.id) {
-      throw new Error(`Session ${parentId}: specialist creator is not commander ${commander.id}`)
-    }
-    return commander
-  }
-
-  private pinInheritedModel(commander: Agent): void {
-    if (commander.model.current() !== undefined) return
-    const provider = commander.session.requestHeader()?.config.provider ?? commander.options.provider
-    const model = commander.session.requestHeader()?.config.model ?? commander.options.model
-    if (provider === undefined || model === undefined) {
-      throw new Error('architect is not ready for model inheritance')
-    }
-    const effort = commander.session.requestHeader()?.config.reasoningEffort ?? commander.options.reasoningEffort
-    commander.model.select({
-      provider,
-      model,
-      ...effort === undefined ? {} : { reasoningEffort: effort },
-    })
-  }
-
-  private rootIdFromParent(role: MemberRole, parentId: SessionId): SessionId {
-    if (role === 'commander') return parentId
-    const parent = this.ctx.agents.get(parentId)
-    const state = parent ? this.store.read(parent.session) : this.store.read(parentId)
-    if (state?.role !== 'commander') throw new Error(`Session ${parentId}: specialist parent is not commander`)
-    return SessionId(state.rootSessionId)
-  }
-
 }
 
-function agentOptionsOf(selection: { provider: string; model: string; reasoningEffort?: string }): AgentOptions {
+function agentOptionsOf(agent: Agent): AgentOptions {
+  const selected = agent.model.current()
+  const provider = selected?.provider ?? agent.session.requestHeader()?.config.provider ?? agent.options.provider
+  const model = selected?.model ?? agent.session.requestHeader()?.config.model ?? agent.options.model
+  if (provider === undefined || model === undefined) throw new Error(`Session ${agent.id}: Pollux has no model route`)
+  const effort = selected?.reasoningEffort
+    ?? agent.session.requestHeader()?.config.reasoningEffort
+    ?? agent.options.reasoningEffort
   return {
-    provider: selection.provider,
-    model: selection.model,
-    ...selection.reasoningEffort === undefined
-      ? {}
-      : { reasoningEffort: ReasoningEffortId(selection.reasoningEffort) },
+    provider,
+    model,
+    ...effort === undefined ? {} : { reasoningEffort: ReasoningEffortId(effort) },
   }
 }

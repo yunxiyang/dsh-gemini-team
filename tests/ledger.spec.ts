@@ -37,32 +37,33 @@ describe('team ledger', () => {
     const { service } = ledgerFixture()
     const root = SessionId('ledger-direction')
 
-    await service.record(root, 'architect', 'commander', 'question')
+    await service.record(root, 'pollux', 'castor', 'question')
 
-    expect(service.balance(root, 'architect', 'commander', 'question')).toBe(-1)
-    expect(service.balance(root, 'commander', 'architect', 'question')).toBe(1)
+    expect(service.balance(root, 'pollux', 'castor', 'question')).toBe(-1)
+    expect(service.balance(root, 'castor', 'pollux', 'question')).toBe(1)
   })
 
   it('refuses a second open interaction in the same channel', async () => {
     const { service, current } = ledgerFixture()
     const root = SessionId('ledger-single-open')
 
-    await service.record(root, 'architect', 'commander', 'question')
+    await service.record(root, 'pollux', 'castor', 'question')
     const before = current()
 
-    await expect(service.record(root, 'architect', 'commander', 'question'))
+    await expect(service.record(root, 'pollux', 'castor', 'question'))
       .rejects.toThrow(/2 open interactions/)
     expect(current()).toBe(before)
   })
 
-  it('reports member tasks that still block the architect report close', async () => {
+  it('settles work and question channels together', async () => {
     const { service } = ledgerFixture()
-    const root = SessionId('ledger-member-task')
+    const root = SessionId('ledger-settle-team')
 
-    await service.record(root, 'commander', 'executor', 'task')
-    expect(service.openTaskRoles(root)).toEqual(['executor'])
+    await service.record(root, 'pollux', 'castor', 'work')
+    await service.record(root, 'castor', 'pollux', 'question')
+    await service.settleTeam(root)
 
-    await service.record(root, 'executor', 'commander', 'task')
-    expect(service.openTaskRoles(root)).toEqual([])
+    expect(service.entries(root).filter(entry => entry.channel !== 'user')
+      .every(entry => entry.balance === 0)).toBe(true)
   })
 })

@@ -49,7 +49,7 @@ function replacementEvent(seq: number, start: number, end: number): SessionEvent
   }
 }
 
-describe('architect replay context projection', () => {
+describe('pollux replay context projection', () => {
   it('adds encrypted replay state from visible assistant messages', () => {
     const definition = replayContextProjectionDefinition
     const empty = definition.init({} as never, SessionLogOffset(0))

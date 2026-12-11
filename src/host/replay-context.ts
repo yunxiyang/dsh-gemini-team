@@ -76,7 +76,7 @@ export const replayContextProjectionDefinition: ReplayContextProjectionDefinitio
     const endIndex = state.surfaceSeqs.indexOf(end)
     if (startIndex === -1 || endIndex === -1 || startIndex > endIndex) {
       throw new Error(
-        `architect replay context: invalid replacement ${start}-${end} at seq ${event.seq}`,
+        `pollux replay context: invalid replacement ${start}-${end} at seq ${event.seq}`,
       )
     }
     const removedSeqs = new Set(state.surfaceSeqs.slice(startIndex, endIndex + 1))

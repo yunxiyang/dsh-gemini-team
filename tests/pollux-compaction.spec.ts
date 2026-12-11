@@ -16,13 +16,13 @@ import {
 } from '@deepseek-ai/dsh-session'
 import {
   estimateCompactionTokens,
-  extractArchitectSource,
+  extractPolluxSource,
   segmentSource,
   selectAutomaticCompactionEnd,
   type SourceEntry,
 } from '../src/compaction/source.ts'
 import { summaryPrompt } from '../src/compaction/prompts.ts'
-import { ArchitectMemoryStore, type SnapshotRow } from '../src/compaction/store.ts'
+import { PolluxMemoryStore, type SnapshotRow } from '../src/compaction/store.ts'
 
 const roots: string[] = []
 
@@ -57,7 +57,7 @@ function memoryLineTokens(statement: string): number {
 }
 
 function addMemoryFact(
-  store: ArchitectMemoryStore,
+  store: PolluxMemoryStore,
   snapshot: SnapshotRow,
   attemptKey: string,
   index: number,
@@ -99,8 +99,8 @@ function addMemoryFact(
   store.completeRun(mergeRun, { rawOutput: '{"results":[]}' })
 }
 
-describe('architect source extraction', () => {
-  it('prices assistant replay state into architect outbound history', () => {
+describe('pollux source extraction', () => {
+  it('prices assistant replay state into pollux outbound history', () => {
     const visible = createAssistantMessage({
       content: [{ type: 'text', text: 'visible' }],
       source: { provider: 'mock', model: 'mock' },
@@ -145,7 +145,7 @@ describe('architect source extraction', () => {
       deriveEventMessage: (candidate: SessionEvent) => deriveEventMessage(candidate),
     }
 
-    const entries = extractArchitectSource(session, estimateCompactionTokens, { throughSeq: 3 })
+    const entries = extractPolluxSource(session, estimateCompactionTokens, { throughSeq: 3 })
     expect(entries).toHaveLength(1)
     expect(entries[0]).toMatchObject({ seq: SessionSeq(2), role: 'assistant', text: '' })
     expect(entries[0]!.tokens).toBeGreaterThan(0)
@@ -153,7 +153,7 @@ describe('architect source extraction', () => {
 
   it('reads append-origin log messages and skips checkpoint replacements', () => {
     const user = createUserMessage({
-      content: [{ type: 'text', text: '实现架构师压缩' }],
+      content: [{ type: 'text', text: '实现Pollux压缩' }],
       source: { kind: 'user' },
     })
     const assistant = createAssistantMessage({
@@ -187,10 +187,10 @@ describe('architect source extraction', () => {
       deriveEventMessage: (candidate: SessionEvent) => deriveEventMessage(candidate),
     }
 
-    const entries = extractArchitectSource(session, estimate, { throughSeq: 5 })
+    const entries = extractPolluxSource(session, estimate, { throughSeq: 5 })
 
     expect(entries.map(entry => [entry.seq, entry.role, entry.text])).toEqual([
-      [1, 'user', '实现架构师压缩'],
+      [1, 'user', '实现Pollux压缩'],
       [3, 'assistant', '开始实现'],
     ])
     expect(entries.every((entry, index) => index === 0 || entry.seq > entries[index - 1]!.seq)).toBe(true)
@@ -215,7 +215,7 @@ describe('architect source extraction', () => {
       eventAt: (seq: SessionSeq) => events[Number(seq)],
       deriveEventMessage: (candidate: SessionEvent) => deriveEventMessage(candidate),
     }
-    const entries = extractArchitectSource(session, estimate, {
+    const entries = extractPolluxSource(session, estimate, {
       afterSeq: 10,
       throughSeq: 29,
     })
@@ -223,7 +223,7 @@ describe('architect source extraction', () => {
   })
 })
 
-describe('architect source segmentation', () => {
+describe('pollux source segmentation', () => {
   function source(turn: number, seq: number, tokens: number): SourceEntry {
     return {
       seq: SessionSeq(seq),
@@ -281,7 +281,7 @@ describe('architect source segmentation', () => {
       deriveEventMessage: (candidate: SessionEvent) => deriveEventMessage(candidate),
     }
 
-    const entries = extractArchitectSource(session, estimateCompactionTokens, {
+    const entries = extractPolluxSource(session, estimateCompactionTokens, {
       throughSeq: SessionSeq(events.length - 1),
     })
     const { segments } = segmentSource(entries)
@@ -345,12 +345,12 @@ describe('architect source segmentation', () => {
   })
 })
 
-describe('architect memory store', () => {
+describe('pollux memory store', () => {
   it('preserves the model reply when a stage fails', () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-architect-memory-failure-'))
+    const root = mkdtempSync(join(tmpdir(), 'dsh-pollux-memory-failure-'))
     roots.push(root)
     const path = join(root, 'memory.sqlite')
-    const store = new ArchitectMemoryStore('session-failure', path)
+    const store = new PolluxMemoryStore('session-failure', path)
     const segment = {
       index: 0,
       entries: [],
@@ -386,10 +386,10 @@ describe('architect memory store', () => {
     })
   })
 
-  it('preserves snapshot membership through merge and activation', () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-architect-memory-'))
+  it('preserves snapshot facts through merge and activation', () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-pollux-memory-'))
     roots.push(root)
-    const store = new ArchitectMemoryStore('session-test', join(root, 'memory.sqlite'))
+    const store = new PolluxMemoryStore('session-test', join(root, 'memory.sqlite'))
     const segment = {
       index: 0,
       entries: [],
@@ -411,7 +411,7 @@ describe('architect memory store', () => {
     })
     const summaryRun = store.beginRun({ attemptKey, segment, stage: 'summary' })
     const facts = store.recordSummaryEvents(snapshot, summaryRun, [{
-      statement: '用户要求接入架构师压缩',
+      statement: '用户要求接入Pollux压缩',
       sources: ['E0001'],
     }], new Map([['E0001', {
       seq: SessionSeq(1),
@@ -420,7 +420,7 @@ describe('architect memory store', () => {
       step: 1,
       role: 'user',
       sourceKind: 'user',
-      text: '接入架构师压缩',
+      text: '接入Pollux压缩',
       tokens: 10,
     }]]))
     store.completeRun(summaryRun, { rawOutput: '{"facts":[]}' })
@@ -430,7 +430,7 @@ describe('architect memory store', () => {
       newRef: 'N0001',
       action: 'add',
       history: [],
-      text: '架构师压缩已经进入接入阶段',
+      text: 'Pollux压缩已经进入接入阶段',
     }], facts.map((fact, index) => ({
       ...fact,
       ref: `N${String(index + 1).padStart(4, '0')}`,
@@ -447,7 +447,7 @@ describe('architect memory store', () => {
       sourceThroughStep: 1,
     })
 
-    expect(rendered).toMatchObject({ factCount: 1, text: '- 架构师压缩已经进入接入阶段\n' })
+    expect(rendered).toMatchObject({ factCount: 1, text: '- Pollux压缩已经进入接入阶段\n' })
     expect(store.sessionState()).toMatchObject({
       sourceThroughSeq: 2,
       checkpointCompactionId: 'compaction-1',
@@ -461,9 +461,9 @@ describe('architect memory store', () => {
   })
 
   it('renders the complete snapshot below half of the model window', () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-architect-memory-full-'))
+    const root = mkdtempSync(join(tmpdir(), 'dsh-pollux-memory-full-'))
     roots.push(root)
-    const store = new ArchitectMemoryStore('session-full', join(root, 'memory.sqlite'))
+    const store = new PolluxMemoryStore('session-full', join(root, 'memory.sqlite'))
     const snapshot = store.openAttempt({
       attemptKey: 'attempt-full',
       sourceStartSeq: 1,
@@ -493,9 +493,9 @@ describe('architect memory store', () => {
   })
 
   it('trims the rendered checkpoint at half the window without deleting memory', () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-architect-memory-trim-'))
+    const root = mkdtempSync(join(tmpdir(), 'dsh-pollux-memory-trim-'))
     roots.push(root)
-    const store = new ArchitectMemoryStore('session-trim', join(root, 'memory.sqlite'))
+    const store = new PolluxMemoryStore('session-trim', join(root, 'memory.sqlite'))
     const snapshot = store.openAttempt({
       attemptKey: 'attempt-trim',
       sourceStartSeq: 1,
@@ -531,9 +531,9 @@ describe('architect memory store', () => {
   })
 
   it('extends the exact staged lineage without losing completed segments', () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-architect-memory-adopt-'))
+    const root = mkdtempSync(join(tmpdir(), 'dsh-pollux-memory-adopt-'))
     roots.push(root)
-    const store = new ArchitectMemoryStore('session-adopt', join(root, 'memory.sqlite'))
+    const store = new PolluxMemoryStore('session-adopt', join(root, 'memory.sqlite'))
     const segment = {
       index: 0,
       entries: [],
@@ -602,9 +602,9 @@ describe('architect memory store', () => {
   })
 
   it('does not adopt staged state from a different attempt lineage', () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-architect-memory-lineage-'))
+    const root = mkdtempSync(join(tmpdir(), 'dsh-pollux-memory-lineage-'))
     roots.push(root)
-    const store = new ArchitectMemoryStore('session-lineage', join(root, 'memory.sqlite'))
+    const store = new PolluxMemoryStore('session-lineage', join(root, 'memory.sqlite'))
     const oldSnapshot = store.openAttempt({
       attemptKey: 'old-segmentation',
       sourceStartSeq: 12,
@@ -627,9 +627,9 @@ describe('architect memory store', () => {
   })
 
   it('limits dedup history to the configured number of recent windows', () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-architect-memory-window-'))
+    const root = mkdtempSync(join(tmpdir(), 'dsh-pollux-memory-window-'))
     roots.push(root)
-    const store = new ArchitectMemoryStore('session-window', join(root, 'memory.sqlite'))
+    const store = new PolluxMemoryStore('session-window', join(root, 'memory.sqlite'))
     const attemptKey = 'window-attempt'
     const snapshot = store.openAttempt({
       attemptKey,

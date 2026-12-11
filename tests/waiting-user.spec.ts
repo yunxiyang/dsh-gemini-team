@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  architectWakeAllowed,
+  polluxWakeAllowed,
   filterIgnoredSettlements,
   hasBusinessInput,
   partitionWaitingInput,
@@ -11,17 +11,17 @@ function message(kind: string, senderSessionId?: string) {
 }
 
 describe('waiting-user input partition', () => {
-  it('blocks architect wakes while a user question is pending', () => {
-    expect(architectWakeAllowed({ activeTask: true, waitingUser: true })).toBe(false)
-    expect(architectWakeAllowed({ activeTask: true, waitingUser: false })).toBe(true)
-    expect(architectWakeAllowed({ activeTask: false, waitingUser: false })).toBe(false)
+  it('blocks pollux wakes while a user question is pending', () => {
+    expect(polluxWakeAllowed({ activeTask: true, waitingUser: true })).toBe(false)
+    expect(polluxWakeAllowed({ activeTask: true, waitingUser: false })).toBe(true)
+    expect(polluxWakeAllowed({ activeTask: false, waitingUser: false })).toBe(false)
   })
 
   it('separates real user input from team traffic', () => {
     const user = message('user')
     const agent = message('agent-message')
     const settlement = message('subagent-settled')
-    const supervisor = message('arch-team-supervisor')
+    const supervisor = message('gemini-team-supervisor')
     const runtime = message('working-directory')
 
     const result = partitionWaitingInput([supervisor, agent, runtime, user, settlement])
@@ -43,16 +43,16 @@ describe('waiting-user input partition', () => {
   })
 
   it('ignores only fixed-team settlement senders', () => {
-    const fixed = message('subagent-settled', 'fixed-member')
+    const fixed = message('subagent-settled', 'fixed-castor')
     const other = message('subagent-settled', 'other-child')
-    const result = partitionWaitingInput([fixed, other], new Set(['fixed-member']))
+    const result = partitionWaitingInput([fixed, other], new Set(['fixed-castor']))
 
     expect(result.ignored).toEqual([fixed])
     expect(result.deferred).toEqual([other])
   })
 
   it('treats runtime snapshots without business input as an empty step', () => {
-    const settlement = message('subagent-settled', 'fixed-member')
+    const settlement = message('subagent-settled', 'fixed-castor')
     const runtime = message('runtime-context')
     const filtered = filterIgnoredSettlements([settlement, runtime], [settlement])
 

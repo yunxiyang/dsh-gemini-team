@@ -13,22 +13,22 @@ import {
 } from '@deepseek-ai/dsh-session'
 import { z } from 'zod'
 
-export const architectTerminalKinds = [
+export const polluxTerminalKinds = [
   'reply_user',
   'waiting_user',
   'wait_team',
   'start_work',
   'supplement_work',
-  'ask_commander',
-  'reply_commander',
+  'ask_castor',
+  'reply_castor',
   'team_finish',
   'team_stop',
 ] as const
 
-export type ArchitectTerminalKind = (typeof architectTerminalKinds)[number]
+export type PolluxTerminalKind = (typeof polluxTerminalKinds)[number]
 
-export const architectRecoveryKinds = [...architectTerminalKinds, 'unknown'] as const
-export type ArchitectRecoveryKind = (typeof architectRecoveryKinds)[number]
+export const polluxRecoveryKinds = [...polluxTerminalKinds, 'unknown'] as const
+export type PolluxRecoveryKind = (typeof polluxRecoveryKinds)[number]
 
 const displaySchema = z.strictObject({
   source: z.enum(['existing', 'supplement', 'none']),
@@ -36,7 +36,7 @@ const displaySchema = z.strictObject({
 })
 
 const decisionSchema = z.strictObject({
-  kind: z.enum(architectRecoveryKinds),
+  kind: z.enum(polluxRecoveryKinds),
   display: displaySchema,
   actionSupplement: z.string().nullable(),
   reason: z.string().nullable(),
@@ -47,8 +47,8 @@ export interface TerminalDisplayDecision {
   readonly supplement: string | null
 }
 
-export interface ArchitectRecoveryDecision {
-  readonly kind: ArchitectRecoveryKind
+export interface PolluxRecoveryDecision {
+  readonly kind: PolluxRecoveryKind
   readonly display: TerminalDisplayDecision
   readonly actionSupplement: string | null
   readonly reason: string | null
@@ -56,7 +56,7 @@ export interface ArchitectRecoveryDecision {
 
 export interface StoredTerminalIntent {
   readonly turn: number
-  readonly kind: ArchitectTerminalKind
+  readonly kind: PolluxTerminalKind
   readonly display: string | null
 }
 
@@ -71,7 +71,7 @@ export interface TerminalAvailability {
 }
 
 export interface TerminalOption {
-  readonly kind: ArchitectRecoveryKind
+  readonly kind: PolluxRecoveryKind
   readonly description: string
 }
 
@@ -84,12 +84,12 @@ export class TerminalContractError extends Error {
 
 declare module '@deepseek-ai/dsh-session/types' {
   interface PluginRecordMap {
-    'plugin:dsh-arch-team/terminal': {
+    'plugin:dsh-gemini-team/terminal': {
       turn: number
-      kind: ArchitectTerminalKind
+      kind: PolluxTerminalKind
       display?: string
     }
-    'plugin:dsh-arch-team/user-display': {
+    'plugin:dsh-gemini-team/user-display': {
       turn: number
       step: number
       text: string
@@ -99,8 +99,8 @@ declare module '@deepseek-ai/dsh-session/types' {
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
-    'arch-team-terminal-recovery': {
-      kind: 'arch-team-terminal-recovery'
+    'gemini-team-terminal-recovery': {
+      kind: 'gemini-team-terminal-recovery'
       form: 'notice'
       summary: string
     }
@@ -109,7 +109,7 @@ declare module '@deepseek-ai/dsh-llm' {
 
 declare module '@deepseek-ai/dsh-llm/types' {
   interface LlmRequestPurposeMap {
-    'arch-team-terminal-recovery': true
+    'gemini-team-terminal-recovery': true
   }
 }
 
@@ -121,18 +121,18 @@ export function terminalOptions(state: TerminalAvailability): TerminalOption[] {
   if (state.teamReady && !state.openWork && !state.openQuestion && state.taskListActive === 1) {
     options.push({
       kind: 'start_work',
-      description: '把本次工作交给指挥官。',
+      description: '把本次工作交给Castor。',
     })
   }
   if (state.activeTask) {
     options.push({ kind: 'team_stop', description: '停止当前团队工作并结清本轮团队交互。' })
     if (state.openQuestion) {
-      options.push({ kind: 'reply_commander', description: '回答指挥官当前等待的问题。' })
+      options.push({ kind: 'reply_castor', description: '回答Castor当前等待的问题。' })
     } else {
       if (state.openWork && state.taskListActive === 1) {
         options.push({ kind: 'supplement_work', description: '在当前团队工作中追加要求。' })
       }
-      options.push({ kind: 'ask_commander', description: '向指挥官提出一个需要回答的问题。' })
+      options.push({ kind: 'ask_castor', description: '向Castor提出一个需要回答的问题。' })
       if (state.openTeamInteraction) {
         options.push({ kind: 'wait_team', description: '本轮不需要进一步动作，结束 turn 并等待团队后续。' })
       }
@@ -157,7 +157,7 @@ export function recoveryPrompt(input: {
   const choices = input.options.map(option => `- ${option.kind}: ${option.description}`).join('\n')
   return [
     '这是插件注入的一次结构化判定请求，不是用户的新指令。',
-    `架构师第 ${input.turn} 个 turn 已经结束，但最后一个 step 没有提交终止意图。`,
+    `Pollux第 ${input.turn} 个 turn 已经结束，但最后一个 step 没有提交终止意图。`,
     '',
     '请根据当前完整上下文和本 turn 的实际行为，选择这次 turn 唯一的终止目的。',
     '只输出 JSON，不要 Markdown，不要解释，不要调用工具。',
@@ -190,9 +190,9 @@ export function recoveryPrompt(input: {
 
 export function parseRecoveryDecision(
   raw: string,
-  allowed: readonly ArchitectRecoveryKind[],
+  allowed: readonly PolluxRecoveryKind[],
   existingDisplay: string,
-): ArchitectRecoveryDecision {
+): PolluxRecoveryDecision {
   const start = raw.indexOf('{')
   const end = raw.lastIndexOf('}')
   if (start < 0 || end <= start) {
@@ -251,10 +251,10 @@ export function terminalIntentFor(agent: Agent, turn: number): StoredTerminalInt
   let found: StoredTerminalIntent | null = null
   for (const event of agent.session.snapshotEvents()) {
     const record = pluginRecordOf(event)
-    if (record?.type === 'plugin:dsh-arch-team/terminal'
+    if (record?.type === 'plugin:dsh-gemini-team/terminal'
       && typeof record.data === 'object' && record.data !== null
       && 'turn' in record.data && record.data.turn === turn) {
-      const data = record.data as { turn: number; kind: ArchitectTerminalKind; display?: string }
+      const data = record.data as { turn: number; kind: PolluxTerminalKind; display?: string }
       found = {
         turn: data.turn,
         kind: data.kind,
@@ -268,18 +268,18 @@ export function terminalIntentFor(agent: Agent, turn: number): StoredTerminalInt
 export function recordTerminalIntent(
   agent: Agent,
   turn: number,
-  kind: ArchitectTerminalKind,
+  kind: PolluxTerminalKind,
   display?: string | undefined,
 ): StoredTerminalIntent {
   const existing = terminalIntentFor(agent, turn)
   if (existing) {
     throw new TerminalContractError(
-      `架构师第 ${turn} 个 turn 已经提交过终止意图 ${existing.kind}。`,
+      `Pollux第 ${turn} 个 turn 已经提交过终止意图 ${existing.kind}。`,
       'ARCH_TERMINAL_DUPLICATE',
     )
   }
   const text = display?.trim() || ''
-  appendPluginRecord(agent.session, 'plugin:dsh-arch-team/terminal', {
+  appendPluginRecord(agent.session, 'plugin:dsh-gemini-team/terminal', {
     turn,
     kind,
     ...text === '' ? {} : { display: text },
@@ -303,7 +303,7 @@ export function lastAssistantVisibleText(agent: Agent, turn: number): string {
 }
 
 export function visibleDisplay(
-  decision: ArchitectRecoveryDecision,
+  decision: PolluxRecoveryDecision,
   existingDisplay: string,
 ): string {
   switch (decision.display.source) {
@@ -314,7 +314,7 @@ export function visibleDisplay(
 }
 
 export function actionContent(
-  decision: ArchitectRecoveryDecision,
+  decision: PolluxRecoveryDecision,
   existingDisplay: string,
 ): string {
   const displayIncrement = decision.display.source === 'supplement' ? decision.display.supplement : null
@@ -333,7 +333,7 @@ export function appendUserDisplay(agent: Agent, turn: number, text: string): voi
       break
     }
   }
-  appendPluginRecord(agent.session, 'plugin:dsh-arch-team/user-display', {
+  appendPluginRecord(agent.session, 'plugin:dsh-gemini-team/user-display', {
     turn,
     step,
     text: content,
@@ -348,9 +348,9 @@ export function recoveryMessage(input: {
   return createUserMessage({
     content: [{ type: 'text', text: recoveryPrompt(input) }],
     source: {
-      kind: 'arch-team-terminal-recovery',
+      kind: 'gemini-team-terminal-recovery',
       form: 'notice',
-      summary: `Architect turn ${input.turn} ended without a terminal intent`,
+      summary: `Pollux turn ${input.turn} ended without a terminal intent`,
     },
   })
 }

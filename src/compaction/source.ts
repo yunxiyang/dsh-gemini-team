@@ -156,7 +156,7 @@ function isPriorCheckpoint(event: SessionEvent): boolean {
   return event.type === 'user/message' && isCompactCheckpointSource(event.data.source)
 }
 
-export function extractArchitectSource(
+export function extractPolluxSource(
   session: SourceSession,
   estimateMessage: (message: Message) => number,
   options: { afterSeq?: number; throughSeq: number },

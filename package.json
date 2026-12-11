@@ -1,14 +1,14 @@
 {
-  "name": "dsh-arch-team",
+  "name": "dsh-gemini-team",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Architect team for DeepSeek Harness.",
+  "description": "Pollux team for DeepSeek Harness.",
   "main": "./lib/index.js",
   "types": "./lib/index.d.ts",
   "exports": {
     ".": { "types": "./lib/index.d.ts", "default": "./lib/index.js" },
-    "./architect-compaction": { "types": "./lib/architect-compaction.d.ts", "default": "./lib/architect-compaction.js" },
+    "./pollux-compaction": { "types": "./lib/pollux-compaction.d.ts", "default": "./lib/pollux-compaction.js" },
     "./client": "./lib/client.js",
     "./package.json": "./package.json"
   },

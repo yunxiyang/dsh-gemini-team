@@ -2,41 +2,22 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { z } from 'zod'
 
-export const specialistRoles = ['explorer', 'searcher', 'executor', 'reviewer', 'operator'] as const
-export type SpecialistRole = (typeof specialistRoles)[number]
-export const memberRoles = ['commander', ...specialistRoles] as const
-export const memberRoleSchema = z.enum(memberRoles)
-export type MemberRole = z.infer<typeof memberRoleSchema>
+export const teamRoles = ['pollux', 'castor'] as const
+export const teamRoleSchema = z.enum(teamRoles)
+export type TeamRole = z.infer<typeof teamRoleSchema>
 
-export const architectHandoffKinds = ['work', 'supplement', 'ask', 'reply'] as const
-export const commanderHandoffKinds = ['ask', 'reply'] as const
-export const deliveryKinds = ['document', 'research', 'code', 'review', 'operations'] as const
-export type DeliveryKind = (typeof deliveryKinds)[number]
-export const deliveryOwners: Readonly<Record<DeliveryKind, SpecialistRole>> = {
-  document: 'explorer',
-  research: 'searcher',
-  code: 'executor',
-  review: 'reviewer',
-  operations: 'operator',
-}
-export const ledgerNodes = ['user', 'architect', ...memberRoles] as const
-export const ledgerChannels = ['work', 'question', 'task', 'user'] as const
+export const castorHandoffKinds = ['ask', 'reply'] as const
+export const ledgerNodes = ['user', 'pollux', 'castor'] as const
+export const ledgerChannels = ['work', 'question', 'user'] as const
 export const ledgerNodeSchema = z.enum(ledgerNodes)
 export const ledgerChannelSchema = z.enum(ledgerChannels)
 export type LedgerNode = z.infer<typeof ledgerNodeSchema>
 export type LedgerChannel = z.infer<typeof ledgerChannelSchema>
 
 const id = z.string().min(1)
-const plannedMember = z.strictObject({ childId: id })
-const readyMember = plannedMember.extend({ messageId: id })
-const initializingTeam = z.strictObject({
-  state: z.literal('initializing'),
-  members: z.partialRecord(memberRoleSchema, z.union([readyMember, plannedMember])),
-  lastError: z.string().min(1).optional(),
-})
-const readyTeam = z.strictObject({
-  state: z.literal('ready'),
-  members: z.partialRecord(memberRoleSchema, readyMember),
+const castorBinding = z.strictObject({
+  childId: id,
+  messageId: id.optional(),
 })
 const base = z.object({
   schemaVersion: z.literal(1),
@@ -47,36 +28,30 @@ const base = z.object({
 
 export const snapshotSchema = z.union([
   base.extend({
-    role: z.literal('architect'),
+    role: z.literal('pollux'),
     activeTask: z.boolean().optional(),
     waitingUser: z.boolean().optional(),
     taskList: z.string().optional(),
-    team: z.discriminatedUnion('state', [initializingTeam, readyTeam]),
+    castor: castorBinding.optional(),
   }),
-  base.extend({ role: memberRoleSchema }),
+  base.extend({ role: z.literal('castor') }),
 ]).superRefine((state, context) => {
-  if (state.role === 'architect') {
-    const childIds = new Set<string>([state.sessionId])
-    for (const entry of Object.values(state.team.members)) {
-      if (childIds.has(entry.childId)) {
-        context.addIssue({ code: 'custom', path: ['team', 'members'], message: `Duplicate member Session ${entry.childId}` })
-      }
-      childIds.add(entry.childId)
+  if (state.role === 'pollux') {
+    if (state.sessionId !== state.rootSessionId) {
+      context.addIssue({ code: 'custom', path: ['rootSessionId'], message: 'Pollux must own the root Session' })
     }
-    if (state.team.state === 'ready') {
-      for (const role of memberRoles) {
-        if (state.team.members[role] === undefined) {
-          context.addIssue({ code: 'custom', path: ['team', 'members', role], message: `Missing fixed team member ${role}` })
-        }
-      }
+    if (state.castor?.childId === state.sessionId) {
+      context.addIssue({ code: 'custom', path: ['castor', 'childId'], message: 'Castor must use a different Session' })
     }
+    return
   }
-  if ((state.role === 'architect') !== (state.sessionId === state.rootSessionId)) {
-    context.addIssue({ code: 'custom', path: ['rootSessionId'], message: 'Session does not match its team role' })
+  if (state.sessionId === state.rootSessionId) {
+    context.addIssue({ code: 'custom', path: ['rootSessionId'], message: 'Castor cannot own the root Session' })
   }
 })
 
 export type Snapshot = z.infer<typeof snapshotSchema>
+export type PolluxSnapshot = Extract<Snapshot, { role: 'pollux' }>
 
 const ledgerEntry = z.strictObject({
   node: ledgerNodeSchema,
@@ -102,8 +77,8 @@ export const ledgerSchema = z.strictObject({
 export type Ledger = z.infer<typeof ledgerSchema>
 export type LedgerEntry = z.infer<typeof ledgerEntry>
 
-export const archTeamDomainSpec = defineDomain({
-  name: 'arch_team',
+export const geminiTeamDomainSpec = defineDomain({
+  name: 'gemini_team',
   version: 1,
   layout: 'per-record',
   tables: {

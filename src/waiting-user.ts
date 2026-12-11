@@ -1,7 +1,7 @@
 const deferredSources = new Set([
   'agent-message',
   'subagent-settled',
-  'arch-team-supervisor',
+  'gemini-team-supervisor',
 ])
 
 interface SourcedMessage {
@@ -18,8 +18,8 @@ export interface WaitingInput<T extends SourcedMessage> {
   readonly immediate: readonly T[]
 }
 
-/** Whether Supervisor may start a normal architect turn for this team snapshot. */
-export function architectWakeAllowed(state: {
+/** Whether Supervisor may start a normal pollux turn for this team snapshot. */
+export function polluxWakeAllowed(state: {
   readonly activeTask?: boolean | undefined
   readonly waitingUser?: boolean | undefined
 }): boolean {
@@ -46,7 +46,7 @@ export function partitionWaitingInput<T extends SourcedMessage>(
   return { user, deferred, ignored, immediate }
 }
 
-/** Drop fixed-team lifecycle settlements from the final model-visible step batch. */
+/** Drop ignored lifecycle settlements from the final model-visible step batch. */
 export function filterIgnoredSettlements<T extends SourcedMessage>(
   messages: readonly T[],
   ignored: readonly T[],

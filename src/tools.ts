@@ -4,7 +4,7 @@ import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-shell'
 import type { Interactions } from './interactions.ts'
 import type { Role } from './roles.ts'
-import { commanderHandoffKinds, deliveryKinds, specialistRoles } from './state/schema.ts'
+import { castorHandoffKinds } from './state/schema.ts'
 
 const text = { type: 'string' } as const
 const json = (value: unknown) => [{ type: 'text' as const, text: JSON.stringify(value) }]
@@ -28,226 +28,202 @@ const taskListOutput = {
 const taskListRender = (_args: unknown, value: { content: string }) => [
   { type: 'text' as const, text: value.content || '任务列表为空。' },
 ]
-const architectReportGuide = 'content 由交付正文和“## 本轮成员分工”组成。交付正文只写一次事实、结论、证据和问题；“本轮成员分工”逐行列出探索者、检索员、执行者、审查官、操作员，每行一句话，只写本轮承接内容和结果状态，未参与写“未参与”。分派与职责不匹配时，在对应成员行写清下一次正确承接的角色；已经交回的有效结果继续使用，只修正后续分派。成员分工不复述正文、命令、证据或成员报告。'
 
 export function installTeamTools(agent: Agent, role: Role, interactions: Interactions): () => void {
   const tools: ToolDefinition[] = []
 
-  if (role === 'commander') {
-    tools.push(defineTool({
-      name: 'team_handoff',
-      description: '向架构师提问或回答它的问题。你与架构师运行在不同执行环境，content 是跨 Agent 交付的唯一载体，架构师无法读取成员文件或运行现场。ask 发起问题，reply 回答开放问题；中间报告和最终交付使用 report_architect_* 工具。',
-      parameters: { kind: { ...text, enum: commanderHandoffKinds, required: true },
-        content: { ...text, required: true } },
-      output: { schema: accepted, render: (_args, value) => json(value) },
-      async execute(args, exec) {
-        await interactions.handoff(exec, args)
-        return { accepted: true as const }
-      },
-    }), defineTool({
-      name: 'report_architect_msg',
-      description: `向架构师发送一条中间报告。可以多次调用；发送后继续当前工作，不结束 architect↔commander 的 work，也不改变账本。${architectReportGuide}`,
-      parameters: { content: { ...text, required: true } },
-      output: { schema: accepted, render: (_args, value) => json(value) },
-      async execute(args, exec) {
-        await interactions.reportArchitectMessage(exec, args)
-        return { accepted: true as const }
-      },
-    }), defineTool({
-      name: 'report_architect_result',
-      description: `向架构师提交最终结果并结清当前 work。每次 work 调用一次；调用前所有成员 task 必须已经通过成员 report_commander_result 或 report_commander_failure 结清。${architectReportGuide}`,
-      parameters: { content: { ...text, required: true } },
-      output: { schema: accepted, render: (_args, value) => json(value) },
-      async execute(args, exec) {
-        await interactions.reportArchitectResult(exec, args)
-        return { accepted: true as const }
-      },
-    }), defineTool({
-      name: 'report_architect_failure',
-      description: `向架构师提交无法继续的最终结论并结清当前 work。每次 work 调用一次；调用前所有成员 task 必须已经通过成员 report_commander_result 或 report_commander_failure 结清。${architectReportGuide}`,
-      parameters: { content: { ...text, required: true } },
-      output: { schema: accepted, render: (_args, value) => json(value) },
-      async execute(args, exec) {
-        await interactions.reportArchitectFailure(exec, args)
-        return { accepted: true as const }
-      },
-    }))
+  if (role === 'pollux') {
+    tools.push(
+      defineTool({
+        name: 'read_task_list',
+        description: '读取 Pollux 当前维护的任务清单。清单只包含尚未完成或放弃的任务。',
+        parameters: {},
+        output: { schema: taskListOutput, render: taskListRender },
+        execute: (_args, exec) => interactions.readTaskList(exec),
+      }),
+      defineTool({
+        name: 'update_task_list',
+        description: '用 content 整体替换当前任务清单。每项写 title、note、active；active: true 最多一个。',
+        parameters: { content: { ...text, required: true } },
+        output: { schema: taskListOutput, render: taskListRender },
+        execute: ({ content }, exec) => interactions.updateTaskList(exec, { content }),
+      }),
+      defineTool({
+        name: 'reply_user',
+        description: '回复用户并结束当前 turn。content 是用户会看到的正文。',
+        parameters: { content: { ...text, required: true } },
+        output: { schema: terminalOutput, render: terminalRender },
+        execute: ({ content }, exec) => interactions.polluxTool(exec, { kind: 'reply_user', content }, content),
+      }),
+      defineTool({
+        name: 'waiting_user',
+        description: '向用户提出需要回答的问题，登记等待真实用户输入，并结束当前 turn。',
+        parameters: { question: { ...text, required: true }, display: text },
+        output: { schema: terminalOutput, render: terminalRender },
+        execute: ({ question, display }, exec) =>
+          interactions.polluxTool(exec, { kind: 'waiting_user', question }, display ?? question),
+      }),
+      defineTool({
+        name: 'wait_team',
+        description: '处理完当前消息并等待 Castor 后续回报时使用，调用后结束当前 turn。',
+        parameters: { display: text },
+        output: { schema: terminalOutput, render: terminalRender },
+        execute: ({ display }, exec) => interactions.polluxTool(exec, { kind: 'wait_team' }, display),
+      }),
+      defineTool({
+        name: 'start_work',
+        description: '把一项工作交给 Castor 并结束当前 turn。任务清单必须恰有一个 active: true。',
+        parameters: { content: { ...text, required: true }, display: text },
+        output: { schema: terminalOutput, render: terminalRender },
+        execute: ({ content, display }, exec) =>
+          interactions.polluxTool(exec, { kind: 'start_work', content }, display),
+      }),
+      defineTool({
+        name: 'supplement_work',
+        description: '在当前开放工作内给 Castor 追加要求并结束当前 turn。任务清单必须恰有一个 active: true。',
+        parameters: { content: { ...text, required: true }, display: text },
+        output: { schema: terminalOutput, render: terminalRender },
+        execute: ({ content, display }, exec) =>
+          interactions.polluxTool(exec, { kind: 'supplement_work', content }, display),
+      }),
+      defineTool({
+        name: 'ask_castor',
+        description: '向 Castor 提出需要它回答的问题并结束当前 turn。',
+        parameters: { content: { ...text, required: true }, display: text },
+        output: { schema: terminalOutput, render: terminalRender },
+        execute: ({ content, display }, exec) =>
+          interactions.polluxTool(exec, { kind: 'ask_castor', content }, display),
+      }),
+      defineTool({
+        name: 'reply_castor',
+        description: '回答 Castor 当前等待的问题并结束当前 turn。',
+        parameters: { content: { ...text, required: true }, display: text },
+        output: { schema: terminalOutput, render: terminalRender },
+        execute: ({ content, display }, exec) =>
+          interactions.polluxTool(exec, { kind: 'reply_castor', content }, display),
+      }),
+      defineTool({
+        name: 'team_finish',
+        description: '当前团队交互已经全部结清并正常完成时使用，调用后结束当前 turn。',
+        parameters: { display: text },
+        output: { schema: terminalOutput, render: terminalRender },
+        execute: ({ display }, exec) => interactions.polluxTool(exec, { kind: 'team_finish' }, display),
+      }),
+      defineTool({
+        name: 'team_stop',
+        description: '停止当前团队任务并结束当前 turn。',
+        parameters: { reason: { ...text, required: true }, display: text },
+        output: { schema: terminalOutput, render: terminalRender },
+        execute: ({ reason, display }, exec) =>
+          interactions.polluxTool(exec, { kind: 'team_stop', reason }, display),
+      }),
+    )
   }
 
-  if (role === 'architect') {
-    tools.push(defineTool({
-      name: 'read_task_list',
-      description: '读取架构师当前维护的任务清单。清单只包含尚未完成或放弃的任务，内容是自然语言文本。',
-      parameters: {},
-      output: { schema: taskListOutput, render: taskListRender },
-      execute: (_args, exec) => interactions.readTaskList(exec),
-    }), defineTool({
-      name: 'update_task_list',
-      description: '用 content 整体替换当前任务清单。每项写 title、note、active；只保留当前还需要推进的任务，完成或放弃的立即删除。active: true 最多一个。',
-      parameters: { content: { ...text, required: true } },
-      output: { schema: taskListOutput, render: taskListRender },
-      execute: ({ content }, exec) => interactions.updateTaskList(exec, { content }),
-    }), defineTool({
-      name: 'reply_user',
-      description: '回复用户并结束当前 turn。content 是用户会看到的正文。用于本轮不需要继续等待团队或用户输入的情况。',
-      parameters: { content: { ...text, required: true } },
-      output: { schema: terminalOutput, render: terminalRender },
-      execute: ({ content }, exec) => interactions.architectTool(exec, { kind: 'reply_user', content }, content),
-    }), defineTool({
-      name: 'waiting_user',
-      description: '向用户提出需要回答的问题，登记等待真实用户输入，并结束当前 turn。display 是用户会看到的提问；省略时使用 question 正文。等待期间指挥官消息会保留，只有真实用户输入会恢复架构师。',
-      parameters: { question: { ...text, required: true }, display: text },
-      output: { schema: terminalOutput, render: terminalRender },
-      execute: ({ question, display }, exec) =>
-        interactions.architectTool(exec, { kind: 'waiting_user', question }, display ?? question),
-    }), defineTool({
-      name: 'wait_team',
-      description: '本轮已经处理完现有团队消息，接下来等待团队继续执行或回报。调用后结束当前 turn；display 用于本轮需要展示给用户的简短说明。',
-      parameters: { display: text },
-      output: { schema: terminalOutput, render: terminalRender },
-      execute: ({ display }, exec) => interactions.architectTool(exec, { kind: 'wait_team' }, display),
-    }), defineTool({
-      name: 'start_work',
-      description: '把一片新的团队工作交给指挥官并结束当前 turn。任务清单必须恰有一个 active: true。content 是指挥官收到的完整工作说明；display 是需要展示给用户的说明。',
-      parameters: { content: { ...text, required: true }, display: text },
-      output: { schema: terminalOutput, render: terminalRender },
-      execute: ({ content, display }, exec) =>
-        interactions.architectTool(exec, { kind: 'start_work', content }, display),
-    }), defineTool({
-      name: 'supplement_work',
-      description: '在当前开放工作内给指挥官追加要求并结束当前 turn。任务清单必须恰有一个 active: true。content 是完整的新增要求；display 是需要展示给用户的说明。',
-      parameters: { content: { ...text, required: true }, display: text },
-      output: { schema: terminalOutput, render: terminalRender },
-      execute: ({ content, display }, exec) =>
-        interactions.architectTool(exec, { kind: 'supplement_work', content }, display),
-    }), defineTool({
-      name: 'ask_commander',
-      description: '向指挥官提出一个需要它回答的问题并结束当前 turn。content 是问题正文；display 是需要展示给用户的说明。',
-      parameters: { content: { ...text, required: true }, display: text },
-      output: { schema: terminalOutput, render: terminalRender },
-      execute: ({ content, display }, exec) =>
-        interactions.architectTool(exec, { kind: 'ask_commander', content }, display),
-    }), defineTool({
-      name: 'reply_commander',
-      description: '回答指挥官当前等待的问题并结束当前 turn。content 是完整答复；display 是需要展示给用户的说明。',
-      parameters: { content: { ...text, required: true }, display: text },
-      output: { schema: terminalOutput, render: terminalRender },
-      execute: ({ content, display }, exec) =>
-        interactions.architectTool(exec, { kind: 'reply_commander', content }, display),
-    }), defineTool({
-      name: 'team_finish',
-      description: '团队交互已经全部结清、当前团队任务正常完成时调用，并结束当前 turn。display 是给用户的完成说明。',
-      parameters: { display: text },
-      output: { schema: terminalOutput, render: terminalRender },
-      execute: ({ display }, exec) => interactions.architectTool(exec, { kind: 'team_finish' }, display),
-    }), defineTool({
-      name: 'team_stop',
-      description: '用户要求终止当前团队任务，或任务需要中途停止时调用。它会停止团队、结清团队交互并结束当前 turn。reason 记录停止原因；display 是给用户的停止说明。',
-      parameters: { reason: { ...text, required: true }, display: text },
-      output: { schema: terminalOutput, render: terminalRender },
-      execute: ({ reason, display }, exec) =>
-        interactions.architectTool(exec, { kind: 'team_stop', reason }, display),
-    }))
-  }
-
-  if (role === 'commander') {
-    tools.push(defineTool({
-      name: 'delegate',
-      description: '把一片工作分派给一个专业成员。document 表示文档工作并交给 explorer，research 表示基于给定 URL 分析网页资料并交给 searcher，code 交给 executor，review 交给 reviewer，operations 交给 operator；混合交付拆成多次分派。research 的 work 必须列出完整公开 URL、待回答问题、分析范围和期望结论，searcher 不负责搜索或发现来源。work 写清目标、范围、依据和约束。成员结果必须通过 report_commander_msg、report_commander_result 或 report_commander_failure 的消息正文交回；文件路径不能替代信息。目标成员没有开放 task、没有等待中的 question 时才分派。',
-      parameters: { target: { ...text, enum: specialistRoles, required: true },
-        delivery: { ...text, enum: deliveryKinds, required: true }, work: { ...text, required: true } },
-      output: { schema: { type: 'object', additionalProperties: false, properties: { accepted: { type: 'boolean' }, target: text } },
-        render: (_args, value) => json(value) },
-      execute: (args, exec) => interactions.delegate(exec, args),
-    }), defineTool({
-      name: 'member_reply',
-      description: '回复指定成员正在等待的问题，答复直接完成该成员的原工具调用。',
-      parameters: { target: { ...text, enum: specialistRoles, required: true }, content: { ...text, required: true } },
-      output: { schema: accepted, render: (_args, value) => json(value) },
-      execute: (args, exec) => interactions.replyToMember(exec, args),
-    }), defineTool({
-      name: 'member_stop',
-      description: '停止一个正在执行的直属成员，并结束这次分派。它会取消成员当前 loop、取消等待中的问题并结清该成员的 task/question；其他成员和架构师的 work 不受影响。',
-      parameters: {
-        target: { ...text, enum: specialistRoles, required: true },
-        reason: { ...text, required: true },
-      },
-      output: {
-        schema: { type: 'object', additionalProperties: false, properties: {
-          accepted: { type: 'boolean' }, target: text, reason: text, stoppedAtSeq: { type: 'integer' },
-        } },
-        render: (_args, value) => json(value),
-      },
-      execute: (args, exec) => interactions.stopMember(exec, args),
-    }))
-  }
-
-  if (role !== 'architect' && role !== 'commander') {
-    tools.push(defineTool({
-      name: 'ask_commander',
-      description: '工作中途遇到需要指挥官决定的问题时发起同步提问，问题正文放在 content，工具等待 member_reply 后返回，原工作继续。进度和中间信息使用 report_commander_msg 的 content 发送。',
-      parameters: { question: { ...text, required: true } },
-      output: { schema: { type: 'object', additionalProperties: false, properties: { accepted: { type: 'boolean' }, content: text } },
-        render: (_args, value) => json(value) },
-      execute: ({ question }, exec) => interactions.askCommander(exec, { question }),
-    }), defineTool({
-      name: 'report_commander_msg',
-      description: '向指挥官发送一条独立的部分信息。你与指挥官运行在不同执行环境，content 是指挥官唯一能收到的信息；发送后继续当前工作，需要结束本次工作时使用 report_commander_result 或 report_commander_failure。',
-      parameters: { content: { ...text, required: true } },
-      output: { schema: accepted, render: (_args, value) => json(value) },
-      execute: (args, exec) => interactions.reportCommanderMessage(exec, args),
-    }), defineTool({
-      name: 'report_commander_result',
-      description: '结束本次成员工作并交回最终结果。每次分派调用一次。你与指挥官运行在不同执行环境，最终结论、修改结果、证据和收口信息必须放在 content；文件路径不能替代正文。',
-      parameters: { content: { ...text, required: true } },
-      output: { schema: accepted, render: (_args, value) => json(value) },
-      execute: (args, exec) => interactions.reportCommanderResult(exec, args),
-    }), defineTool({
-      name: 'report_commander_failure',
-      description: '结束本次成员工作并交回无法完成的最终结论。每次分派调用一次，说明失败原因和正确的承接角色；最终信息必须放在 content，文件路径不能替代正文。',
-      parameters: { content: { ...text, required: true } },
-      output: { schema: accepted, render: (_args, value) => json(value) },
-      execute: (args, exec) => interactions.reportCommanderFailure(exec, args),
-    }))
-  }
-
-  if (role === 'executor' || role === 'reviewer') {
-    tools.push(defineTool({
-      name: 'run_checks', description: role === 'executor'
-        ? '运行本次代码和单元测试交付的构建检查或单元测试命令。'
-        : '运行本次功能测试交付的功能测试命令。',
-      parameters: { command: { ...text, required: true } },
-      output: { schema: { type: 'object', additionalProperties: false, properties: {
-        exitCode: { type: 'integer' }, stdout: text, stderr: text, truncated: { type: 'boolean' },
-      } }, render: (_args, value) => json(value) },
-      async execute({ command }, exec) {
-        const shell = agent.ctx.get('shell')
-        const workspaceRoot = agent.session.header.cwd
-        if (exec.agent !== agent || !shell?.sandboxMode || !workspaceRoot) {
-          throw new HarnessError('Checks require a sandboxed workspace shell', 'ARCH_CHECKS_UNAVAILABLE')
-        }
-        if (!command.trim()) throw new HarnessError('Check command is empty', 'ARCH_BAD_CALL')
-        const process = await shell.execute(shell.resolve({ command, workdir: workspaceRoot, signal: exec.signal,
-          sandboxPolicy: { mode: 'read-only', workspaceRoot, sessionId: agent.id } }))
-        const result = await process.result()
-        if (result.sandbox?.mode !== 'read-only' || result.sandbox.enforcement !== 'full'
-          || result.sandbox.runnerFailed || result.sandbox.denied || result.timedOut || result.aborted || result.exitCode === null) {
-          throw new HarnessError(`Check did not complete under the read-only workspace policy: ${result.stderr.text}`, 'ARCH_CHECK_FAILED')
-        }
-        return { exitCode: result.exitCode, stdout: result.stdout.text, stderr: result.stderr.text,
-          truncated: result.stdout.truncated || result.stderr.truncated }
-      },
-    }))
+  if (role === 'castor') {
+    tools.push(
+      defineTool({
+        name: 'team_handoff',
+        description: '向 Pollux 提问或回答它的问题。content 是跨 Agent 交付的唯一载体。',
+        parameters: {
+          kind: { ...text, enum: castorHandoffKinds, required: true },
+          content: { ...text, required: true },
+        },
+        output: { schema: accepted, render: (_args, value) => json(value) },
+        async execute(args, exec) {
+          await interactions.handoff(exec, args)
+          return { accepted: true as const }
+        },
+      }),
+      defineTool({
+        name: 'report_pollux_msg',
+        description: '向 Pollux 发送一条中间报告。可以多次调用，发送后继续当前工作。',
+        parameters: { content: { ...text, required: true } },
+        output: { schema: accepted, render: (_args, value) => json(value) },
+        async execute(args, exec) {
+          await interactions.reportPolluxMessage(exec, args)
+          return { accepted: true as const }
+        },
+      }),
+      defineTool({
+        name: 'report_pollux_result',
+        description: '向 Pollux 提交最终结果并结清当前 work。每次 work 调用一次。',
+        parameters: { content: { ...text, required: true } },
+        output: { schema: accepted, render: (_args, value) => json(value) },
+        async execute(args, exec) {
+          await interactions.reportPolluxResult(exec, args)
+          return { accepted: true as const }
+        },
+      }),
+      defineTool({
+        name: 'report_pollux_failure',
+        description: '向 Pollux 提交无法继续的最终结论并结清当前 work。每次 work 调用一次。',
+        parameters: { content: { ...text, required: true } },
+        output: { schema: accepted, render: (_args, value) => json(value) },
+        async execute(args, exec) {
+          await interactions.reportPolluxFailure(exec, args)
+          return { accepted: true as const }
+        },
+      }),
+      defineTool({
+        name: 'run_checks',
+        description: '在只读沙箱中运行本次交付的构建、测试或验证命令。',
+        parameters: { command: { ...text, required: true } },
+        output: {
+          schema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              exitCode: { type: 'integer' },
+              stdout: text,
+              stderr: text,
+              truncated: { type: 'boolean' },
+            },
+          },
+          render: (_args, value) => json(value),
+        },
+        async execute({ command }, exec) {
+          const shell = agent.ctx.get('shell')
+          const workspaceRoot = agent.session.header.cwd
+          if (exec.agent !== agent || !shell?.sandboxMode || !workspaceRoot) {
+            throw new HarnessError('Checks require a sandboxed workspace shell', 'GEMINI_CHECKS_UNAVAILABLE')
+          }
+          if (!command.trim()) throw new HarnessError('Check command is empty', 'GEMINI_BAD_CALL')
+          const process = await shell.execute(shell.resolve({
+            command,
+            workdir: workspaceRoot,
+            signal: exec.signal,
+            sandboxPolicy: { mode: 'read-only', workspaceRoot, sessionId: agent.id },
+          }))
+          const result = await process.result()
+          if (result.sandbox?.mode !== 'read-only' || result.sandbox.enforcement !== 'full'
+            || result.sandbox.runnerFailed || result.sandbox.denied || result.timedOut || result.aborted || result.exitCode === null) {
+            throw new HarnessError(
+              `Check did not complete under the read-only workspace policy: ${result.stderr.text}`,
+              'GEMINI_CHECK_FAILED',
+            )
+          }
+          return {
+            exitCode: result.exitCode,
+            stdout: result.stdout.text,
+            stderr: result.stderr.text,
+            truncated: result.stdout.truncated || result.stderr.truncated,
+          }
+        },
+      }),
+    )
   }
 
   tools.push(defineTool({
     name: 'team_status',
-    description: '读取当前角色和团队账本。activeTask 表示团队活动期，waitingUser 表示架构师已登记等待用户输入。entries 按 node、peer、channel 展示余额：+1 表示 node 收到交互、待处理或待回应；-1 表示 node 已发出交互、等待 peer；0 表示已结清。total 是全团队总和，账本完整时恒为 0。channel 中 work 是架构师与指挥官的工作交接，question 是提问与答复，task 是委派与终结交付，user 是用户与架构师对话。',
+    description: '读取当前角色和团队账本。work 是 Pollux 与 Castor 的工作交接，question 是提问与答复，user 是用户与 Pollux 的对话。',
     parameters: {},
     output: { schema: { type: 'object', additionalProperties: true, properties: {} }, render: (_args, value) => json(value) },
     execute: (_args, exec) => interactions.status(exec),
   }))
 
   const disposers = tools.map(tool => agent.ctx.tools.register(tool))
-  return () => { for (const dispose of disposers.reverse()) dispose() }
+  return () => {
+    for (const dispose of disposers.reverse()) dispose()
+  }
 }

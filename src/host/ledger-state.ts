@@ -1,12 +1,11 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { memberRoles } from '../state/schema.ts'
 import type { LedgerChannel, LedgerNode } from '../state/schema.ts'
 import type { StateStore } from '../state/store.ts'
 import type { LedgerService } from '../state/ledger.ts'
 
-export const LEDGER_STATE_ROUTE = '/api/dsh-arch-team/state'
-export const TEAM_RESET_ROUTE = '/api/dsh-arch-team/reset'
+export const LEDGER_STATE_ROUTE = '/api/dsh-gemini-team/state'
+export const TEAM_RESET_ROUTE = '/api/dsh-gemini-team/reset'
 
 interface ConnectionHostFace {
   fetch?: {
@@ -32,7 +31,7 @@ interface LedgerSnapshot {
   }[]
   agents: Record<string, { sessionId: string; role: LedgerNode; running: boolean }>
   model: {
-    commander: string
+    castor: string
     selection: string
   } | null
 }
@@ -81,32 +80,26 @@ async function snapshotOf(
   sessionId: string,
 ): Promise<LedgerSnapshot> {
   const state = await store.readStored(SessionId(sessionId))
-  if (state === null) throw new Error(`Session ${sessionId}: arch-team state is unavailable`)
+  if (state === null) throw new Error(`Session ${sessionId}: gemini-team state is unavailable`)
   const rootId = SessionId(state.rootSessionId)
-  const root = state.role === 'architect' ? state : await store.readStored(rootId)
-  if (root?.role !== 'architect') throw new Error(`Session ${rootId}: team root is not architect`)
-
+  const root = state.role === 'pollux' ? state : await store.readStored(rootId)
+  if (root?.role !== 'pollux') throw new Error(`Session ${rootId}: team root is not Pollux`)
   const agents: LedgerSnapshot['agents'] = {
-    architect: {
+    pollux: {
       sessionId: root.sessionId,
-      role: 'architect',
+      role: 'pollux',
       running: ctx.agents.get(rootId)?.status === 'running',
     },
   }
-  if (root.team.state === 'ready') {
-    for (const role of memberRoles) {
-      const member = root.team.members[role]
-      if (!member) continue
-      const childId = member.childId
-      agents[role] = {
-        sessionId: childId,
-        role,
-        running: ctx.agents.get(SessionId(childId))?.status === 'running',
-      }
+  const castorState = root.castor
+  if (castorState !== undefined) {
+    agents.castor = {
+      sessionId: castorState.childId,
+      role: 'castor',
+      running: ctx.agents.get(SessionId(castorState.childId))?.status === 'running',
     }
   }
-  const commanderState = root.team.state === 'ready' ? root.team.members.commander : undefined
-  const commander = commanderState === undefined ? undefined : ctx.agents.get(SessionId(commanderState.childId))
+  const castor = castorState === undefined ? undefined : ctx.agents.get(SessionId(castorState.childId))
   return {
     role: state.role,
     activeTask: root.activeTask === true,
@@ -114,9 +107,9 @@ async function snapshotOf(
     total: ledger.total(rootId),
     entries: ledger.entries(rootId),
     agents,
-    model: commander === undefined || commanderState === undefined ? null : {
-      commander: commanderState.childId,
-      selection: modelLabel(commander.model.current()) ?? '',
+    model: castor === undefined || castorState === undefined ? null : {
+      castor: castorState.childId,
+      selection: modelLabel(castor.model.current()) ?? '',
     },
   }
 }
@@ -128,38 +121,38 @@ export function watchLedgerState(
   forceReset: (sessionId: string) => Promise<void>,
 ): void {
   ctx.inject(['connection'], c => {
-    registerPostRoute(c, c.get('connection') as ConnectionHostFace | undefined, LEDGER_STATE_ROUTE, async (request) => {
+    registerPostRoute(c, c.get('connection') as ConnectionHostFace | undefined, LEDGER_STATE_ROUTE, async request => {
       let sessionId: unknown
       try {
         sessionId = recordOf(await request.json())?.sessionId
       } catch {
-        return error('dsh-arch-team/bad-request', 'body is not JSON')
+        return error('dsh-gemini-team/bad-request', 'body is not JSON')
       }
       if (typeof sessionId !== 'string' || sessionId === '') {
-        return error('dsh-arch-team/bad-request', 'missing sessionId')
+        return error('dsh-gemini-team/bad-request', 'missing sessionId')
       }
       try {
         return json({ ok: true, value: await snapshotOf(ctx, store, ledger, sessionId) })
       } catch (reason) {
-        return error('dsh-arch-team/state-unavailable', reason instanceof Error ? reason.message : String(reason))
+        return error('dsh-gemini-team/state-unavailable', reason instanceof Error ? reason.message : String(reason))
       }
-    }, 'dsh-arch-team: ledger state route')
-    registerPostRoute(c, c.get('connection') as ConnectionHostFace | undefined, TEAM_RESET_ROUTE, async (request) => {
+    }, 'dsh-gemini-team: ledger state route')
+    registerPostRoute(c, c.get('connection') as ConnectionHostFace | undefined, TEAM_RESET_ROUTE, async request => {
       let sessionId: unknown
       try {
         sessionId = recordOf(await request.json())?.sessionId
       } catch {
-        return error('dsh-arch-team/bad-request', 'body is not JSON')
+        return error('dsh-gemini-team/bad-request', 'body is not JSON')
       }
       if (typeof sessionId !== 'string' || sessionId === '') {
-        return error('dsh-arch-team/bad-request', 'missing sessionId')
+        return error('dsh-gemini-team/bad-request', 'missing sessionId')
       }
       try {
         await forceReset(sessionId)
         return json({ ok: true, value: await snapshotOf(ctx, store, ledger, sessionId) })
       } catch (reason) {
-        return error('dsh-arch-team/reset-failed', reason instanceof Error ? reason.message : String(reason))
+        return error('dsh-gemini-team/reset-failed', reason instanceof Error ? reason.message : String(reason))
       }
-    }, 'dsh-arch-team: team reset route')
+    }, 'dsh-gemini-team: team reset route')
   })
 }

@@ -4,8 +4,8 @@ import { ReasoningEffortId } from '@deepseek-ai/dsh-llm/brand'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { StateStore } from '../state/store.ts'
 
-export const COMMANDER_MODELS_ROUTE = '/api/dsh-arch-team/commander-models'
-export const COMMANDER_MODEL_ROUTE = '/api/dsh-arch-team/commander-model'
+export const CASTOR_MODELS_ROUTE = '/api/dsh-gemini-team/castor-models'
+export const CASTOR_MODEL_ROUTE = '/api/dsh-gemini-team/castor-model'
 
 interface ConnectionHostFace {
   fetch?: {
@@ -39,20 +39,20 @@ function recordOf(value: unknown): Record<string, unknown> | null {
     : null
 }
 
-async function commanderOf(
+async function castorOf(
   ctx: Context,
   store: StateStore,
   sessionId: string,
 ): Promise<{ readonly agent: NonNullable<ReturnType<Context['agents']['get']>> | undefined; readonly rootId: SessionId }> {
   const id = SessionId(sessionId)
   const state = await store.readStored(id)
-  if (state?.role !== 'commander') throw new Error(`Session ${sessionId} is not the team commander`)
+  if (state?.role !== 'castor') throw new Error(`Session ${sessionId} is not the team castor`)
   const root = await store.readStored(SessionId(state.rootSessionId))
-  if (root?.role !== 'architect' || root.team.state !== 'ready') {
+  if (root?.role !== 'pollux' || root.castor?.messageId === undefined) {
     throw new Error(`Session ${sessionId} is not bound to a ready team`)
   }
-  if (root.team.members.commander?.childId !== sessionId) {
-    throw new Error(`Session ${sessionId} is not assigned as the team commander`)
+  if (root.castor.childId !== sessionId) {
+    throw new Error(`Session ${sessionId} is not assigned as the team castor`)
   }
   const agent = ctx.agents.get(id)
   return { agent, rootId: SessionId(state.rootSessionId) }
@@ -62,7 +62,7 @@ async function modelCatalog(ctx: Context): Promise<ModelCatalog> {
   const session = ctx.get('sessionController') as {
     modelCatalog(): Promise<ModelCatalog>
   } | undefined
-  if (session === undefined) throw new Error('commander model catalog requires the Host session controller')
+  if (session === undefined) throw new Error('castor model catalog requires the Host session controller')
   return session.modelCatalog()
 }
 
@@ -103,53 +103,53 @@ function registerRoute(
   }), label)
 }
 
-export function watchCommanderModel(ctx: Context, store: StateStore): void {
+export function watchCastorModel(ctx: Context, store: StateStore): void {
   ctx.inject(['connection'], c => {
     const connection = c.get('connection') as ConnectionHostFace | undefined
-    registerRoute(c, connection, COMMANDER_MODELS_ROUTE, async request => {
+    registerRoute(c, connection, CASTOR_MODELS_ROUTE, async request => {
       let sessionId: unknown
       try {
         sessionId = recordOf(await request.json())?.sessionId
       } catch {
-        return failure('dsh-arch-team/bad-request', 'body is not JSON')
+        return failure('dsh-gemini-team/bad-request', 'body is not JSON')
       }
       if (typeof sessionId !== 'string' || sessionId === '') {
-        return failure('dsh-arch-team/bad-request', 'missing sessionId')
+        return failure('dsh-gemini-team/bad-request', 'missing sessionId')
       }
       try {
-        await commanderOf(ctx, store, sessionId)
+        await castorOf(ctx, store, sessionId)
         return json({ ok: true, value: await modelCatalog(ctx) })
       } catch (reason) {
-        return failure('dsh-arch-team/model-catalog-failed', reason instanceof Error ? reason.message : String(reason))
+        return failure('dsh-gemini-team/model-catalog-failed', reason instanceof Error ? reason.message : String(reason))
       }
-    }, 'dsh-arch-team: commander model catalog')
-    registerRoute(c, connection, COMMANDER_MODEL_ROUTE, async request => {
+    }, 'dsh-gemini-team: castor model catalog')
+    registerRoute(c, connection, CASTOR_MODEL_ROUTE, async request => {
       let selection: SelectionRequest
       try {
         selection = selectionOf(await request.json())
       } catch (reason) {
-        return failure('dsh-arch-team/bad-request', reason instanceof Error ? reason.message : String(reason))
+        return failure('dsh-gemini-team/bad-request', reason instanceof Error ? reason.message : String(reason))
       }
       try {
-        const { agent, rootId } = await commanderOf(ctx, store, selection.sessionId)
+        const { agent, rootId } = await castorOf(ctx, store, selection.sessionId)
         if (agent === undefined) {
           const root = ctx.agents.get(rootId)
-          if (root === undefined) throw new Error(`Commander ${selection.sessionId} cannot be restored without the live team architect`)
+          if (root === undefined) throw new Error(`Castor ${selection.sessionId} cannot be restored without the live team pollux`)
           const activation = await ctx.subagents.startActivation({
             provider: 'spawn',
             childId: SessionId(selection.sessionId),
-            name: 'commander',
-            label: 'commander',
-            agentPreset: 'arch-team-commander',
+            name: 'castor',
+            label: 'castor',
+            agentPreset: 'castor',
             parent: root,
             delivery: 'caller',
-            prompt: [{ type: 'text', text: 'Commander model route refresh. No user-visible response is required.' }],
+            prompt: [{ type: 'text', text: 'Castor model route refresh. No user-visible response is required.' }],
             signal: request.signal,
           })
-          throw new Error(`Commander ${activation.childId} restored; select the model again after its wake turn completes`)
+          throw new Error(`Castor ${activation.childId} restored; select the model again after its wake turn completes`)
         }
         if (agent.status !== 'idle') {
-          return failure('dsh-arch-team/commander-busy', 'Commander is running; switch its model after this turn ends')
+          return failure('dsh-gemini-team/castor-busy', 'Castor is running; switch its model after this turn ends')
         }
         const resolved = await ctx.llm.resolveCallConfig({
           provider: selection.provider,
@@ -168,8 +168,8 @@ export function watchCommanderModel(ctx: Context, store: StateStore): void {
         agent.model.select(selected)
         return json({ ok: true, value: { selected } })
       } catch (reason) {
-        return failure('dsh-arch-team/model-select-failed', reason instanceof Error ? reason.message : String(reason))
+        return failure('dsh-gemini-team/model-select-failed', reason instanceof Error ? reason.message : String(reason))
       }
-    }, 'dsh-arch-team: commander model selection')
+    }, 'dsh-gemini-team: castor model selection')
   })
 }

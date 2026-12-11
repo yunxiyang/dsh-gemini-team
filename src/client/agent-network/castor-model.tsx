@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { AgentNetworkLiveState } from './model.ts'
 
-const MODELS_ROUTE = 'api/dsh-arch-team/commander-models'
-const MODEL_ROUTE = 'api/dsh-arch-team/commander-model'
+const MODELS_ROUTE = 'api/dsh-gemini-team/castor-models'
+const MODEL_ROUTE = 'api/dsh-gemini-team/castor-model'
 
 interface CatalogModel {
   readonly id: string
@@ -103,22 +103,22 @@ function errorText(reason: unknown): string {
   return String(reason)
 }
 
-interface CommanderIdentity {
+interface CastorIdentity {
   readonly sessionId: string
   readonly selection: string
 }
 
 type ModelLoadState = 'idle' | 'loading' | 'ready' | 'failed'
 
-function identityOf(model: AgentNetworkLiveState['model']): CommanderIdentity | null {
+function identityOf(model: AgentNetworkLiveState['model']): CastorIdentity | null {
   return model === null || model === undefined
     ? null
-    : { sessionId: model.commander, selection: model.selection }
+    : { sessionId: model.castor, selection: model.selection }
 }
 
-export function CommanderModelPicker({ model, commanderSessionId, currentSessionId }: {
+export function CastorModelPicker({ model, castorSessionId, currentSessionId }: {
   model: AgentNetworkLiveState['model']
-  commanderSessionId?: string | undefined
+  castorSessionId?: string | undefined
   currentSessionId?: string | undefined
 }): ReactNode {
   const [choices, setChoices] = useState<ModelChoice[] | null>(null)
@@ -130,26 +130,26 @@ export function CommanderModelPicker({ model, commanderSessionId, currentSession
     setChoices(null)
     setLoadState('idle')
     setFailure(null)
-  }, [model?.commander])
+  }, [model?.castor])
 
-  const commander = identityOf(model) ?? (commanderSessionId === undefined
+  const castor = identityOf(model) ?? (castorSessionId === undefined
     ? null
-    : { sessionId: commanderSessionId, selection: '' })
-  const selected = selectedOf(commander?.selection)
-  const visible = (model !== null && model !== undefined) || currentSessionId === commanderSessionId
+    : { sessionId: castorSessionId, selection: '' })
+  const selected = selectedOf(castor?.selection)
+  const visible = (model !== null && model !== undefined) || currentSessionId === castorSessionId
   if (!visible) return null
 
   const load = async (): Promise<void> => {
     if (busy) return
-    if (commander === null) {
-      setFailure('this team has no live commander')
+    if (castor === null) {
+      setFailure('this team has no live castor')
       setLoadState('failed')
       return
     }
     setFailure(null)
     setLoadState('loading')
     try {
-      const value = await jsonPost(MODELS_ROUTE, { sessionId: commander.sessionId })
+      const value = await jsonPost(MODELS_ROUTE, { sessionId: castor.sessionId })
       setChoices(choicesOf(value))
       setLoadState('ready')
     } catch (reason) {
@@ -162,12 +162,12 @@ export function CommanderModelPicker({ model, commanderSessionId, currentSession
     if (busy) return
     setBusy(true)
     setFailure(null)
-    if (commander === null) {
-      setFailure('this team has no live commander')
+    if (castor === null) {
+      setFailure('this team has no live castor')
       return
     }
     void jsonPost(MODEL_ROUTE, {
-      sessionId: commander.sessionId,
+      sessionId: castor.sessionId,
       provider: choice.provider,
       model: choice.model,
       ...choice.reasoningEffort === undefined ? {} : { reasoningEffort: choice.reasoningEffort },
@@ -178,8 +178,8 @@ export function CommanderModelPicker({ model, commanderSessionId, currentSession
 
   if (loadState !== 'ready' || choices === null) {
     return (
-      <div className="cm-model-row" data-commander-model data-commander-session={commander?.sessionId ?? ''}>
-        <span className="cm-model-caption">指挥官模型</span>
+      <div className="cm-model-row" data-castor-model data-castor-session={castor?.sessionId ?? ''}>
+        <span className="cm-model-caption">Castor 模型</span>
         <button
           type="button"
           className="cm-model-current"
@@ -188,7 +188,7 @@ export function CommanderModelPicker({ model, commanderSessionId, currentSession
         >
           {loadState === 'loading'
             ? '正在读取模型…'
-            : busy ? '切换中…' : commander?.selection || '选择模型'}
+            : busy ? '切换中…' : castor?.selection || '选择模型'}
         </button>
         {failure === null ? null : <div className="cm-model-failure" role="alert">{failure}</div>}
       </div>
@@ -196,9 +196,9 @@ export function CommanderModelPicker({ model, commanderSessionId, currentSession
   }
 
   return (
-    <div className="cm-model-list" role="group" aria-label="指挥官模型">
+    <div className="cm-model-list" role="group" aria-label="Castor 模型">
       <div className="cm-model-list-title">
-        <span>指挥官模型</span>
+        <span>Castor 模型</span>
         <button type="button" onClick={() => {
           setChoices(null)
           setLoadState('idle')

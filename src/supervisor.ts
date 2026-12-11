@@ -4,18 +4,15 @@ import type {} from '@deepseek-ai/dsh-agent-loop'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { LedgerError, LedgerService } from './state/ledger.ts'
-import type { ArchitectSnapshot, TeamService } from './team.ts'
-import { specialistRoles } from './state/schema.ts'
+import type { PolluxSnapshot, TeamService } from './team.ts'
 import type { LedgerChannel, LedgerEntry, LedgerNode } from './state/schema.ts'
 import type { StateStore } from './state/store.ts'
-import { architectWakeAllowed } from './waiting-user.ts'
-
-type WakeRole = Exclude<LedgerNode, 'user'>
+import { polluxWakeAllowed } from './waiting-user.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
-    'arch-team-supervisor': {
-      kind: 'arch-team-supervisor'
+    'gemini-team-supervisor': {
+      kind: 'gemini-team-supervisor'
       form: 'notice'
       summary: string
       rootSessionId: SessionId
@@ -23,8 +20,9 @@ declare module '@deepseek-ai/dsh-llm' {
   }
 }
 
-const wakeRoles: readonly WakeRole[] = ['architect', 'commander', ...specialistRoles]
-const wakeChannels: readonly LedgerChannel[] = ['work', 'question', 'task']
+type WakeRole = Exclude<LedgerNode, 'user'>
+const wakeRoles: readonly WakeRole[] = ['pollux', 'castor']
+const wakeChannels: readonly LedgerChannel[] = ['work', 'question']
 const noticeOrigin = '这是插件注入的提醒，不是用户的输入。'
 const maxConsecutiveReminders = 20
 
@@ -49,9 +47,6 @@ export class Supervisor {
     private readonly store: StateStore,
     private readonly ledger: LedgerService,
     private readonly teams: TeamService,
-    private readonly cancelQuestions: (rootId: SessionId) => void,
-    private readonly memberStopping: (rootId: SessionId, memberId: SessionId) => boolean,
-    private readonly clearMemberStopping: (rootId: SessionId) => void,
   ) {}
 
   start(intervalMs = 1000): void {
@@ -71,7 +66,7 @@ export class Supervisor {
     this.resumed.clear()
     const results = await Promise.allSettled(handles.map(handle => handle.dispose()))
     const failures = results.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
-    if (failures.length > 0) throw new AggregateError(failures, 'arch-team supervisor failed to dispose resumed roots')
+    if (failures.length > 0) throw new AggregateError(failures, 'gemini-team supervisor failed to dispose resumed roots')
   }
 
   async stopSession(sessionId: SessionId): Promise<void> {
@@ -83,173 +78,40 @@ export class Supervisor {
 
   async forceReset(sessionId: SessionId): Promise<void> {
     const state = this.store.read(sessionId)
-    if (!state) throw new Error(`Session ${sessionId}: arch-team state is unavailable`)
+    if (!state) throw new Error(`Session ${sessionId}: gemini-team state is unavailable`)
     const rootId = SessionId(state.rootSessionId)
     const root = this.store.read(rootId)
-    if (root?.role !== 'architect') throw new Error(`Session ${rootId}: team root is not architect`)
+    if (root?.role !== 'pollux') throw new Error(`Session ${rootId}: team root is not Pollux`)
     await this.markStopped(rootId)
-    this.cancelQuestions(rootId)
-    this.clearMemberStopping(rootId)
     await this.stopAllLoops(rootId)
     await this.ledger.reset(rootId)
     await this.store.withTeamLock(rootId, tx => tx.update(rootId, current => {
-      if (current?.role !== 'architect') throw new Error(`Team ${rootId}: missing architect state`)
+      if (current?.role !== 'pollux') throw new Error(`Team ${rootId}: missing Pollux state`)
       return { ...current, revision: current.revision + 1, activeTask: false, waitingUser: false }
     }))
     this.reminders.delete(rootId)
   }
 
   async stopTeam(rootId: SessionId, disposeRoot = false): Promise<void> {
-    const children: Agent[] = []
-    for (const agent of this.ctx.agents.list()) {
-      if (agent.id === rootId) continue
-      try {
-        if (this.ctx.subagents.rootOf(agent).id !== rootId) continue
-        children.push(agent)
-        if (agent.status === 'running') agent.cancel({ kind: 'parent' })
-      } catch (error: unknown) {
-        this.ctx.logger.warn(`arch-team supervisor could not stop ${agent.id} for ${rootId}: ${String(error)}`)
-      }
+    const state = this.store.read(rootId)
+    const agents: Agent[] = []
+    const root = this.ctx.agents.get(rootId)
+    if (disposeRoot && root) agents.push(root)
+    if (state?.role === 'pollux' && state.castor !== undefined) {
+      const castor = this.ctx.agents.get(SessionId(state.castor.childId))
+      if (castor) agents.push(castor)
     }
-    const idle = await Promise.allSettled(children.map(agent => agent.whenIdle()))
+    for (const agent of agents) {
+      if (agent.status === 'running') agent.cancel({ kind: 'parent' })
+    }
+    const idle = await Promise.allSettled(agents.map(agent => agent.whenIdle()))
     const failures = idle.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
-    if (failures.length > 0) {
-      throw new AggregateError(failures, `Team ${rootId}: failed to stop team agents`)
-    }
+    if (failures.length > 0) throw new AggregateError(failures, `Team ${rootId}: failed to stop agents`)
     if (!disposeRoot) return
     const handle = this.resumed.get(rootId)
     if (!handle) return
     this.resumed.delete(rootId)
     await handle.dispose()
-  }
-
-  private async stopAllLoops(rootId: SessionId): Promise<void> {
-    const state = this.store.read(rootId)
-    const memberIds = new Set(state?.role === 'architect' && state.team.state === 'ready'
-      ? Object.values(state.team.members).flatMap(member => member ? [member.childId] : [])
-      : [])
-    const agents = this.ctx.agents.list().filter(agent => {
-      if (agent.id === rootId || memberIds.has(agent.id)) return true
-      try {
-        return this.ctx.subagents.rootOf(agent).id === rootId
-      } catch {
-        return false
-      }
-    })
-    const failures: unknown[] = []
-    for (const agent of agents) {
-      try {
-        // Cancel also clears pending inbox items when the agent is already idle.
-        agent.cancel({ kind: 'hook', reason: 'arch-team generation stop' })
-      } catch (error: unknown) {
-        failures.push(error)
-      }
-    }
-    const idle = await Promise.allSettled(agents.map(agent => agent.whenIdle()))
-    for (const result of idle) {
-      if (result.status === 'rejected') failures.push(result.reason)
-    }
-    if (failures.length > 0) {
-      throw new AggregateError(failures, `Team ${rootId}: failed to stop all active loops`)
-    }
-  }
-
-  private async markStopped(rootId: SessionId): Promise<void> {
-    const state = this.store.read(rootId)
-    if (state?.role !== 'architect' || state.activeTask !== true) return
-    await this.store.withTeamLock(rootId, tx => tx.update(rootId, current => {
-      if (current?.role !== 'architect') throw new Error(`Team ${rootId}: missing architect state`)
-      return { ...current, revision: current.revision + 1, activeTask: false, waitingUser: false }
-    }))
-  }
-
-  private async stopCorruptTeam(rootId: SessionId, error: LedgerError): Promise<void> {
-    const broken = this.ledger.read(rootId)
-    this.ctx.logger.error(`arch-team corrupt ledger snapshot for ${rootId}: ${JSON.stringify(broken)}`)
-    await this.terminateTeam(rootId, () => this.ledger.reset(rootId), [
-      'Supervisor 提醒',
-      '',
-      noticeOrigin,
-      '',
-      '团队账本完整性校验失败，本次团队工作已经终止。',
-      `原因：${error.message}`,
-      '所有运行中的团队 Agent 已经停止，团队账本已经恢复到空白状态，旧任务不会重放。',
-      '',
-      '请基于当前 Session 中已经确认的进度向用户说明：',
-      '- 已经完成或确认的内容；',
-      '- 尚未完成或无法确认的部分；',
-      '- 本次团队工作已经停止。',
-      '',
-      '然后询问用户下一步要做什么。',
-    ].join('\n'), 'Team ledger integrity failure')
-  }
-
-  private async stopRuntimeFailedTeam(
-    rootId: SessionId,
-    role: WakeRole,
-    sessionId: SessionId,
-    error: unknown,
-  ): Promise<void> {
-    const detail = error instanceof Error ? error.message : String(error)
-    this.ctx.logger.error(`arch-team member runtime recovery failed for ${role} ${sessionId} in ${rootId}: ${detail}`)
-    await this.terminateTeam(rootId, () => this.ledger.settleTeam(rootId), [
-      '这是插件注入的提醒，不是用户的输入。',
-      `成员 ${role} 的运行时无法恢复，本次团队工作已经停止。`,
-      `原因：${detail}`,
-      '团队交互已经结清，本次不会自动重试，旧任务不会重放。',
-      '',
-      '请基于当前 Session 中已经确认的进度向用户说明，并询问用户下一步要做什么。',
-    ].join('\n'), 'Team member runtime recovery failure')
-  }
-
-  private async stopReminderExhaustedTeam(rootId: SessionId, role: WakeRole): Promise<void> {
-    const ledger = this.ledger.read(rootId)
-    this.ctx.logger.error(`arch-team reminder limit snapshot for ${role} in ${rootId}: ${JSON.stringify(ledger)}`)
-    await this.terminateTeam(rootId, () => this.ledger.settleTeam(rootId), [
-      '这是插件注入的提醒，不是用户的输入。',
-      `节点 ${role} 的连续提醒已经达到 ${maxConsecutiveReminders} 次，团队账本没有变化，本次团队工作已经停止。`,
-      '团队交互已经结清，本次不会自动重试，旧任务不会重放。',
-      '',
-      '请基于当前 Session 中已经确认的进度向用户说明，并询问用户下一步要做什么。',
-    ].join('\n'), 'Team supervisor reminder limit reached')
-  }
-
-  private async terminateTeam(
-    rootId: SessionId,
-    settleLedger: () => Promise<unknown>,
-    text: string,
-    summary: string,
-  ): Promise<void> {
-    await this.markStopped(rootId)
-    this.cancelQuestions(rootId)
-    await this.stopAllLoops(rootId)
-    try {
-      await settleLedger()
-    } finally {
-      this.reminders.delete(rootId)
-    }
-    await this.notifyArchitect(rootId, text, summary)
-  }
-
-  private async notifyArchitect(rootId: SessionId, text: string, summary: string): Promise<void> {
-    let root = this.ctx.agents.get(rootId)
-    if (!root) {
-      try {
-        root = await this.ensureRoot(rootId)
-      } catch (resumeError: unknown) {
-        this.ctx.logger.error(`arch-team supervisor could not notify team ${rootId}: ${String(resumeError)}`)
-        return
-      }
-    }
-    root.steer(createUserMessage({
-      content: [{ type: 'text', text }],
-      source: {
-        kind: 'arch-team-supervisor',
-        form: 'notice',
-        summary,
-        rootSessionId: rootId,
-      },
-    }))
   }
 
   request(): void {
@@ -268,7 +130,7 @@ export class Supervisor {
         try {
           await this.patrol()
         } catch (error: unknown) {
-          this.ctx.logger.error(`arch-team supervisor patrol failed: ${String(error)}`)
+          this.ctx.logger.error(`gemini-team supervisor patrol failed: ${String(error)}`)
         }
       }
     } finally {
@@ -281,7 +143,7 @@ export class Supervisor {
     for (const [id, state] of this.store.entries()) {
       if (this.disposed) return
       if (archived.has(id)) continue
-      if (state.role !== 'architect' || state.activeTask !== true || state.team.state !== 'ready') continue
+      if (state.role !== 'pollux' || state.activeTask !== true || state.castor?.messageId === undefined) continue
       try {
         const rootId = SessionId(id)
         this.observeLedger(rootId)
@@ -289,30 +151,25 @@ export class Supervisor {
         await this.inspectTeam(rootId, state)
       } catch (error: unknown) {
         if (error instanceof LedgerError) {
-          this.ctx.logger.error(`arch-team supervisor stopped for invalid team ledger ${id}: ${error.message}`)
+          this.ctx.logger.error(`gemini-team supervisor stopped for invalid ledger ${id}: ${error.message}`)
           await this.stopCorruptTeam(SessionId(id), error)
           continue
         }
-        this.ctx.logger.error(`arch-team supervisor inspection failed for ${id}: ${String(error)}`)
+        this.ctx.logger.error(`gemini-team supervisor inspection failed for ${id}: ${String(error)}`)
       }
     }
   }
 
-  private async inspectTeam(rootId: SessionId, state: ArchitectSnapshot): Promise<void> {
+  private async inspectTeam(rootId: SessionId, state: PolluxSnapshot): Promise<void> {
     this.ledger.assertValid(rootId)
-    if (state.team.state !== 'ready') throw new Error(`Team ${rootId}: supervisor observed an unready team`)
     if (state.activeTask !== true || !this.hasTeamCredits(rootId)) return
     const root = await this.ensureRoot(rootId)
     await this.teams.ensureTeam(root, this.abort.signal)
     for (const role of wakeRoles) {
-      if (this.disposed) return
-      let sessionId = rootId
-      if (role !== 'architect') {
-        const member = state.team.members[role]
-        if (!member) continue
-        sessionId = SessionId(member.childId)
-        if (this.memberStopping(rootId, sessionId)) continue
-      }
+      const sessionId = role === 'pollux'
+        ? rootId
+        : state.castor === undefined ? undefined : SessionId(state.castor.childId)
+      if (sessionId === undefined) continue
       const agent = this.ctx.agents.get(sessionId)
       if (agent?.status === 'running') continue
       if (this.credits(rootId, role).length === 0) continue
@@ -348,7 +205,7 @@ export class Supervisor {
 
   private async wake(agent: Agent | undefined, root: Agent, rootId: SessionId, role: WakeRole): Promise<void> {
     const state = this.store.read(rootId)
-    if (state?.role !== 'architect' || state.activeTask !== true || state.team.state !== 'ready') return
+    if (state?.role !== 'pollux' || state.activeTask !== true || state.castor?.messageId === undefined) return
     if (this.ctx.workspaceRegistry.archivedSessionIds.includes(rootId)) return
     this.ledger.assertValid(rootId)
     const revision = this.ledger.read(rootId)?.revision ?? 0
@@ -357,35 +214,29 @@ export class Supervisor {
     const reminder = this.reminders.get(rootId)
     if (reminder?.revision === revision && reminder.exhausted.has(role)) return
     const text = this.notice(current)
-    if (role === 'architect') {
-      if (!architectWakeAllowed(state)) return
+    if (role === 'pollux') {
+      if (!polluxWakeAllowed(state)) return
       if (root.status !== 'idle') return
       if (root.inbox.nextTurn.length > 0 || root.inbox.nextStep.length > 0) return
       root.steer(createUserMessage({
         content: [{ type: 'text', text }],
         source: {
-          kind: 'arch-team-supervisor',
+          kind: 'gemini-team-supervisor',
           form: 'notice',
           summary: 'Open team interaction notice',
           rootSessionId: rootId,
         },
       }))
       const exhausted = this.recordReminder(rootId, role, revision)
-      this.ctx.logger.info(`arch-team supervisor woke architect ${root.id} for team ${rootId}`)
+      this.ctx.logger.info(`gemini-team supervisor woke Pollux ${root.id} for team ${rootId}`)
       if (exhausted && (this.ledger.read(rootId)?.revision ?? 0) === revision) {
         await this.stopReminderExhaustedTeam(rootId, role)
       }
       return
     }
-    const member = state.team.members[role]
-    if (!member) return
-    const sessionId = SessionId(member.childId)
-    // A live Agent object can outlive its host subagent runtime. Route every
-    // specialist wake through the host runtime so ownership is restored or rejected.
-    if (agent && this.hasRuntimeOwner(agent, root)) {
-      if (agent.status !== 'idle') return
-      if (agent.inbox.nextTurn.length > 0 || agent.inbox.nextStep.length > 0) return
-    }
+    if (state.castor === undefined) return
+    const sessionId = SessionId(state.castor.childId)
+    if (agent?.status === 'running') return
     let messageId: string
     try {
       messageId = await this.ctx.subagents.sendMessage(root, sessionId, [{ type: 'text', text }], {
@@ -397,10 +248,113 @@ export class Supervisor {
       return
     }
     const exhausted = this.recordReminder(rootId, role, revision)
-    this.ctx.logger.info(`arch-team supervisor restored and woke ${role} ${sessionId} for team ${rootId}: ${messageId}`)
+    this.ctx.logger.info(`gemini-team supervisor restored and woke Castor ${sessionId} for team ${rootId}: ${messageId}`)
     if (exhausted && (this.ledger.read(rootId)?.revision ?? 0) === revision) {
       await this.stopReminderExhaustedTeam(rootId, role)
     }
+  }
+
+  private async stopCorruptTeam(rootId: SessionId, error: LedgerError): Promise<void> {
+    this.ctx.logger.error(`gemini-team corrupt ledger for ${rootId}: ${JSON.stringify(this.ledger.read(rootId))}`)
+    await this.terminateTeam(rootId, [
+      'Supervisor 提醒',
+      '',
+      noticeOrigin,
+      '',
+      '团队账本完整性校验失败，本次团队工作已经终止。',
+      `原因：${error.message}`,
+      '账本已经恢复为空白状态，旧任务不会重放。',
+      '',
+      '请向用户说明已经确认的进度、无法确认的部分，以及本次工作已经停止。',
+    ].join('\n'), 'Team ledger integrity failure')
+  }
+
+  private async stopRuntimeFailedTeam(
+    rootId: SessionId,
+    role: WakeRole,
+    sessionId: SessionId,
+    error: unknown,
+  ): Promise<void> {
+    const detail = error instanceof Error ? error.message : String(error)
+    this.ctx.logger.error(`gemini-team runtime recovery failed for ${role} ${sessionId} in ${rootId}: ${detail}`)
+    await this.terminateTeam(rootId, [
+      noticeOrigin,
+      `${role} 的运行时无法恢复，本次团队工作已经停止。`,
+      `原因：${detail}`,
+      '团队交互已经结清，本次不会自动重试。',
+      '',
+      '请向用户说明当前进度并询问下一步。',
+    ].join('\n'), 'Team runtime recovery failure')
+  }
+
+  private async stopReminderExhaustedTeam(rootId: SessionId, role: WakeRole): Promise<void> {
+    this.ctx.logger.error(`gemini-team reminder limit reached for ${role} in ${rootId}`)
+    await this.terminateTeam(rootId, [
+      noticeOrigin,
+      `${role} 的连续提醒已经达到 ${maxConsecutiveReminders} 次，团队账本没有变化，本次工作已经停止。`,
+      '团队交互已经结清，本次不会自动重试。',
+      '',
+      '请向用户说明当前进度并询问下一步。',
+    ].join('\n'), 'Team supervisor reminder limit reached')
+  }
+
+  private async terminateTeam(rootId: SessionId, text: string, summary: string): Promise<void> {
+    await this.markStopped(rootId)
+    await this.stopAllLoops(rootId)
+    try {
+      await this.ledger.settleTeam(rootId)
+    } finally {
+      this.reminders.delete(rootId)
+    }
+    await this.notifyPollux(rootId, text, summary)
+  }
+
+  private async notifyPollux(rootId: SessionId, text: string, summary: string): Promise<void> {
+    let root = this.ctx.agents.get(rootId)
+    if (!root) {
+      try {
+        root = await this.ensureRoot(rootId)
+      } catch (error: unknown) {
+        this.ctx.logger.error(`gemini-team supervisor could not notify ${rootId}: ${String(error)}`)
+        return
+      }
+    }
+    root.steer(createUserMessage({
+      content: [{ type: 'text', text }],
+      source: {
+        kind: 'gemini-team-supervisor',
+        form: 'notice',
+        summary,
+        rootSessionId: rootId,
+      },
+    }))
+  }
+
+  private async stopAllLoops(rootId: SessionId): Promise<void> {
+    const state = this.store.read(rootId)
+    if (state?.role !== 'pollux') return
+    const agents: Agent[] = []
+    const root = this.ctx.agents.get(rootId)
+    if (root) agents.push(root)
+    if (state.castor !== undefined) {
+      const castor = this.ctx.agents.get(SessionId(state.castor.childId))
+      if (castor) agents.push(castor)
+    }
+    for (const agent of agents) {
+      agent.cancel({ kind: 'hook', reason: 'gemini-team generation stop' })
+    }
+    const idle = await Promise.allSettled(agents.map(agent => agent.whenIdle()))
+    const failures = idle.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
+    if (failures.length > 0) throw new AggregateError(failures, `Team ${rootId}: failed to stop active loops`)
+  }
+
+  private async markStopped(rootId: SessionId): Promise<void> {
+    const state = this.store.read(rootId)
+    if (state?.role !== 'pollux' || state.activeTask !== true) return
+    await this.store.withTeamLock(rootId, tx => tx.update(rootId, current => {
+      if (current?.role !== 'pollux') throw new Error(`Team ${rootId}: missing Pollux state`)
+      return { ...current, revision: current.revision + 1, activeTask: false, waitingUser: false }
+    }))
   }
 
   private observeLedger(rootId: SessionId): void {
@@ -422,18 +376,10 @@ export class Supervisor {
     if (count < maxConsecutiveReminders || state.exhausted.has(role)) return false
     state.exhausted.add(role)
     this.ctx.logger.error(
-      `arch-team supervisor reminder limit reached for ${role} in ${rootId}: `
+      `gemini-team reminder limit reached for ${role} in ${rootId}: `
       + `${count} consecutive reminders without a ledger revision change`,
     )
     return true
-  }
-
-  private hasRuntimeOwner(agent: Agent, root: Agent): boolean {
-    try {
-      return this.ctx.subagents.rootOf(agent) === root
-    } catch {
-      return false
-    }
   }
 
   private notice(credits: readonly LedgerEntry[]): string {
@@ -446,13 +392,8 @@ export class Supervisor {
       '',
       ...credits.map(entry => `- peer=${entry.peer} channel=${entry.channel} balance=+${entry.balance}`),
       '',
-      '欠账来源：',
-      '这些是你收到但尚未产生反向回应的团队交互。对应的反向交互成功记录后，欠账才会关闭。',
-      '',
-      '关闭方式：',
-      '通过对应的团队交互完成回应。成功、失败或阻塞都属于有效回应；没有更多业务内容时，允许空内容。',
-      '',
-      '只输出普通 assistant 文本不会产生团队交互，也不会关闭欠账。',
+      '通过对应的团队交互完成回应后，欠账才会关闭。',
+      '只输出普通 assistant 文本不会产生团队交互。',
     ].join('\n')
   }
 
@@ -461,14 +402,8 @@ export class Supervisor {
   }
 
   private credits(rootId: SessionId, role: WakeRole): LedgerEntry[] {
-    const entries = this.ledger.entries(rootId).filter(entry => entry.node === role
-      && wakeChannels.includes(entry.channel))
-    // The commander is the team hub: a work credit may already be flowing
-    // through an outstanding member task, so only its node net is actionable.
-    if (role === 'commander') {
-      const total = entries.reduce((sum, entry) => sum + entry.balance, 0)
-      if (total <= 0) return []
-    }
-    return entries.filter(entry => entry.balance > 0)
+    return this.ledger.entries(rootId).filter(entry => entry.node === role
+      && wakeChannels.includes(entry.channel)
+      && entry.balance > 0)
   }
 }

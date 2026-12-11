@@ -1,37 +1,33 @@
 import { describe, expect, it } from 'vitest'
-import { deliveryOwners, snapshotSchema, specialistRoles } from '../src/state/schema.ts'
+import { snapshotSchema, teamRoles } from '../src/state/schema.ts'
 
-describe('fixed team roles', () => {
-  it('keeps searcher as a fixed specialist with the research delivery', () => {
-    expect(specialistRoles).toEqual(['explorer', 'searcher', 'executor', 'reviewer', 'operator'])
-    expect(deliveryOwners.research).toBe('searcher')
+describe('two-agent team roles', () => {
+  it('contains only Pollux and Castor', () => {
+    expect(teamRoles).toEqual(['pollux', 'castor'])
   })
 
-  it('rejects a ready team that omits searcher', () => {
-    const member = (childId: string) => ({ childId, messageId: `${childId}-message` })
+  it('accepts a Pollux snapshot with one Castor binding', () => {
     const parsed = snapshotSchema.safeParse({
       schemaVersion: 1,
       revision: 1,
-      rootSessionId: 'root',
-      sessionId: 'root',
-      role: 'architect',
+      rootSessionId: 'pollux',
+      sessionId: 'pollux',
+      role: 'pollux',
       activeTask: false,
       waitingUser: false,
-      team: {
-        state: 'ready',
-        members: {
-          commander: member('commander'),
-          explorer: member('explorer'),
-          executor: member('executor'),
-          reviewer: member('reviewer'),
-          operator: member('operator'),
-        },
-      },
+      castor: { childId: 'castor', messageId: 'ready' },
     })
+    expect(parsed.success).toBe(true)
+  })
 
+  it('rejects Castor using the root Session', () => {
+    const parsed = snapshotSchema.safeParse({
+      schemaVersion: 1,
+      revision: 1,
+      rootSessionId: 'pollux',
+      sessionId: 'pollux',
+      role: 'castor',
+    })
     expect(parsed.success).toBe(false)
-    expect(parsed.error?.issues).toContainEqual(expect.objectContaining({
-      path: ['team', 'members', 'searcher'],
-    }))
   })
 })

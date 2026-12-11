@@ -15,8 +15,8 @@ import {
   terminalRecoveryRequest,
   terminalIntentFor,
   terminalOptions,
-  type ArchitectRecoveryDecision,
-} from '../src/architect-terminal.ts'
+  type PolluxRecoveryDecision,
+} from '../src/pollux-terminal.ts'
 
 function agentWith(session: Session): Agent {
   return {
@@ -29,7 +29,7 @@ function agentWith(session: Session): Agent {
   } as unknown as Agent
 }
 
-function decision(overrides: Partial<ArchitectRecoveryDecision> = {}): ArchitectRecoveryDecision {
+function decision(overrides: Partial<PolluxRecoveryDecision> = {}): PolluxRecoveryDecision {
   return {
     kind: 'reply_user',
     display: { source: 'existing', supplement: null },
@@ -39,7 +39,7 @@ function decision(overrides: Partial<ArchitectRecoveryDecision> = {}): Architect
   }
 }
 
-describe('architect terminal contract', () => {
+describe('pollux terminal contract', () => {
   it('offers only terminal intents that fit the current team state', () => {
     const idle = terminalOptions({
       teamReady: true,
@@ -65,11 +65,11 @@ describe('architect terminal contract', () => {
       'reply_user',
       'waiting_user',
       'team_stop',
-      'reply_commander',
+      'reply_castor',
       'unknown',
     ])
 
-    const waitingOnCommander = terminalOptions({
+    const waitingOnCastor = terminalOptions({
       teamReady: true,
       activeTask: true,
       taskListActive: 1,
@@ -78,7 +78,7 @@ describe('architect terminal contract', () => {
       openTeamInteraction: true,
       teamSettled: false,
     }).map(option => option.kind)
-    expect(waitingOnCommander).toContain('wait_team')
+    expect(waitingOnCastor).toContain('wait_team')
 
     const noActiveTask = terminalOptions({
       teamReady: true,
@@ -163,7 +163,7 @@ describe('architect terminal contract', () => {
   it('lists only terminal intents available in the current state', () => {
     const prompt = recoveryPrompt({
       turn: 9,
-      existingDisplay: '我已经回答了指挥官的问题。',
+      existingDisplay: '我已经回答了Castor的问题。',
       options: terminalOptions({
         teamReady: true,
         activeTask: true,
@@ -175,7 +175,7 @@ describe('architect terminal contract', () => {
       }),
     })
 
-    expect(prompt).toContain('reply_commander')
+    expect(prompt).toContain('reply_castor')
     expect(prompt).not.toContain('wait_team')
     expect(prompt).not.toContain('start_work')
   })
@@ -202,7 +202,7 @@ describe('architect terminal contract', () => {
     const recovery = createUserMessage({
       content: [{ type: 'text', text: 'recover terminal intent' }],
       source: {
-        kind: 'arch-team-terminal-recovery',
+        kind: 'gemini-team-terminal-recovery',
         form: 'notice',
         summary: 'terminal recovery',
       },
@@ -262,7 +262,7 @@ describe('architect terminal contract', () => {
       display: '是否继续？',
     })
     expect(session.snapshotEvents().at(-1)).toMatchObject({
-      type: 'plugin:dsh-arch-team/terminal',
+      type: 'plugin:dsh-gemini-team/terminal',
       ignorable: true,
       data: { turn: 1, kind: 'waiting_user', display: '是否继续？' },
     })
@@ -270,7 +270,7 @@ describe('architect terminal contract', () => {
 
     appendUserDisplay(agent, 1, '请确认是否删除旧配置。')
     expect(session.snapshotEvents().at(-1)).toMatchObject({
-      type: 'plugin:dsh-arch-team/user-display',
+      type: 'plugin:dsh-gemini-team/user-display',
       ignorable: true,
       data: { turn: 1, step: 1, text: '请确认是否删除旧配置。' },
     })
@@ -282,12 +282,12 @@ describe('architect terminal contract', () => {
     const message = createUserMessage({
       content: [{ type: 'text', text: 'classify' }],
       source: {
-        kind: 'arch-team-terminal-recovery',
+        kind: 'gemini-team-terminal-recovery',
         form: 'notice',
         summary: 'recovery',
       },
     })
-    expect(message.source.kind).toBe('arch-team-terminal-recovery')
+    expect(message.source.kind).toBe('gemini-team-terminal-recovery')
     expect(session.deriveMessages()).toEqual([])
   })
 })

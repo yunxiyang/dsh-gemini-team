@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { AgentNetworkLiveState } from './model.ts'
 
-const STATE_ROUTE = 'api/dsh-arch-team/state'
+const STATE_ROUTE = 'api/dsh-gemini-team/state'
 
 function recordOf(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -47,8 +47,8 @@ function liveStateOf(value: unknown): AgentNetworkLiveState | null {
     agents: normalizedAgents,
     model: model === null
       ? null
-      : typeof model.commander === 'string' && typeof model.selection === 'string'
-        ? { commander: model.commander, selection: model.selection }
+      : typeof model.castor === 'string' && typeof model.selection === 'string'
+        ? { castor: model.castor, selection: model.selection }
         : null,
   }
 }

@@ -1,17 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { parseCommanderReportText } from '../src/client/agent-network/commander-report.ts'
+import { parseCastorReportText } from '../src/client/agent-network/castor-report.ts'
 
-describe('commander report rendering', () => {
+describe('castor report rendering', () => {
   it('extracts a middle report without the protocol header', () => {
-    expect(parseCommanderReportText('Team report-msg\n\n## 结果\n\n| A | B |')).toEqual({
+    expect(parseCastorReportText('Team report-msg\n\n## 结果\n\n| A | B |')).toEqual({
       kind: 'report-msg',
       text: '## 结果\n\n| A | B |',
     })
   })
 
   it('extracts a final report after a waiting-user relay prefix', () => {
-    expect(parseCommanderReportText(
-      'Agent commander sent a message: Team report-close (result)\n\n**完成**',
+    expect(parseCastorReportText(
+      'Agent castor sent a message: Team report-close (result)\n\n**完成**',
     )).toEqual({
       kind: 'report-close',
       outcome: 'result',
@@ -20,6 +20,6 @@ describe('commander report rendering', () => {
   })
 
   it('leaves unrelated agent messages alone', () => {
-    expect(parseCommanderReportText('Team question\n\n需要确认吗？')).toBeNull()
+    expect(parseCastorReportText('Team question\n\n需要确认吗？')).toBeNull()
   })
 })

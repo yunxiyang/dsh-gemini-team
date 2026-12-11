@@ -18,6 +18,6 @@ export function resolveCompactionTarget(input: {
     || input.selected?.model
     || input.routed?.model
     || input.fallback.model
-  if (!provider || !model) throw new Error('architect compaction has no routed provider/model')
+  if (!provider || !model) throw new Error('pollux compaction has no routed provider/model')
   return { provider, model }
 }

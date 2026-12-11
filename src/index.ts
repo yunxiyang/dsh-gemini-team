@@ -7,7 +7,7 @@ import { CacheGuard } from './host/cache-guard.ts'
 import { watchLedgerState } from './host/ledger-state.ts'
 import { replayContextProjectionDefinition } from './host/replay-context.ts'
 import { watchSubagentCompact } from './host/subagent-compact.ts'
-import { watchCommanderModel } from './host/commander-model.ts'
+import { watchCastorModel } from './host/castor-model.ts'
 import { LedgerService } from './state/ledger.ts'
 import { StateStore } from './state/store.ts'
 import { TeamService, readyMessage } from './team.ts'
@@ -15,34 +15,45 @@ import { installRole, roleForPreset } from './roles.ts'
 import { Interactions } from './interactions.ts'
 import { installTeamTools } from './tools.ts'
 import { Supervisor } from './supervisor.ts'
-import { specialistRoles } from './state/schema.ts'
 import { filterIgnoredSettlements, hasBusinessInput, partitionWaitingInput } from './waiting-user.ts'
-import { claimDeferredTeamModel, syncTeamMemberModel } from './team-model.ts'
 
-export const name = 'arch-team'
-export const inject = ['agents', 'agentPresets', 'agentTeams', 'commands', 'llm', 'sessionPersistence', 'sessionProjections', 'sessionQuery', 'sessions', 'storageDomain', 'subagents', 'systemPrompt', 'tools', 'userQuestions', 'workspaceRegistry']
+export const name = 'gemini-team'
+export const inject = [
+  'agents',
+  'agentPresets',
+  'agentTeams',
+  'commands',
+  'llm',
+  'sessionPersistence',
+  'sessionProjections',
+  'sessionQuery',
+  'sessions',
+  'storageDomain',
+  'subagents',
+  'systemPrompt',
+  'tools',
+  'userQuestions',
+  'workspaceRegistry',
+]
 
 export async function apply(ctx: Context): Promise<void> {
   const store = await StateStore.open(ctx)
   const team = new TeamService(ctx, store)
   const ledger = new LedgerService(store)
   watchSubagentCompact(ctx, store)
-  watchCommanderModel(ctx, store)
-  const interactionsRef: { current?: Interactions } = {}
-  const supervisor = new Supervisor(
+  watchCastorModel(ctx, store)
+  const supervisor = new Supervisor(ctx, store, ledger, team)
+  const interactions = new Interactions(
     ctx,
     store,
-    ledger,
     team,
-    rootId => interactionsRef.current?.cancelQuestions(rootId),
-    (rootId, memberId) => interactionsRef.current?.isMemberStopping(rootId, memberId) ?? false,
-    rootId => interactionsRef.current?.clearMemberStopping(rootId),
+    ledger,
+    rootId => supervisor.stopTeam(rootId),
   )
-  const interactions = new Interactions(ctx, store, team, ledger, rootId => supervisor.stopTeam(rootId))
-  interactionsRef.current = interactions
   const cacheGuard = new CacheGuard(ctx)
   watchLedgerState(ctx, store, ledger, sessionId => supervisor.forceReset(SessionId(sessionId)))
   supervisor.start()
+
   const disposers = new Map<Agent, () => void>()
   const selectedPresets = new WeakMap<Agent, string>()
   const observedPresets = new WeakMap<Agent, string | null>()
@@ -75,13 +86,16 @@ export async function apply(ctx: Context): Promise<void> {
     if (role) {
       const removeRole = installRole(agent, role)
       const removeTools = installTeamTools(agent, role, interactions)
-      disposers.set(agent, () => { removeTools(); removeRole() })
+      disposers.set(agent, () => {
+        removeTools()
+        removeRole()
+      })
     }
     return role
   }
 
   function assertConfigured(agent: Agent, role: NonNullable<ReturnType<typeof roleForPreset>>): void {
-    const required = role === 'architect' ? 'reply_user' : 'team_status'
+    const required = role === 'pollux' ? 'reply_user' : 'team_status'
     if (!disposers.has(agent) || agent.ctx.tools.get(required, agent) === undefined) {
       throw new Error(`Session ${agent.id}: ${role} role tools are not installed in its Agent scope`)
     }
@@ -90,7 +104,7 @@ export async function apply(ctx: Context): Promise<void> {
   ctx.on('agent/created', async ({ agent }) => {
     const role = configure(agent)
     if (role) assertConfigured(agent, role)
-    if (role && role !== 'architect') await team.bindCreatedMember(agent, role)
+    if (role === 'castor') await team.bindCreatedCastor(agent)
     return undefined
   })
   ctx.on('agent/disposed', ({ agent }) => {
@@ -108,38 +122,35 @@ export async function apply(ctx: Context): Promise<void> {
     observedPresets.set(agent, preset)
     configure(agent)
   })
-  // Consume member readiness before preset hooks add model input.
-  ctx.on('agent/pre-step', async ({ agent, messages, step, signal }, next) => {
-    if (step === 1 && team.isInitializingMember(agent.id)) {
+
+  ctx.on('agent/pre-step', async ({ agent, messages, step }, next) => {
+    if (step === 1 && team.isInitializingCastor(agent.id)) {
       const inputs = messages.filter(message => String(message.source.kind) !== 'working-directory')
       const message = inputs[0]
       const block = message?.content[0]
       if (inputs.length === 1 && message?.source.kind === 'user' && message.content.length === 1
         && block?.type === 'text' && block.text === readyMessage) {
-        if (team.initializingRole(agent.id) === 'commander') await team.initializeSpecialists(agent, signal)
         return { kind: 'enter', messages: [] }
       }
     }
     return next()
   }, { prepend: true })
+
   ctx.on('agent/pre-step', async ({ agent, messages, signal, step }, next) => {
     const firstTurn = ctx.agents.turnBoundaryOf(agent.session).lastTurn === 0
     await alignComposition(agent)
     const role = configure(agent)
-    if (role !== undefined && role !== 'architect' && role !== 'commander' && step === 1) {
-      const actor = store.read(agent.session)
-      const root = actor === null ? null : store.read(SessionId(actor.rootSessionId))
-      const commanderState = root?.role === 'architect' && root.team.state === 'ready'
-        ? root.team.members.commander
-        : undefined
-      if (commanderState !== undefined) {
-        const commanderId = SessionId(commanderState.childId)
-        const commander = ctx.agents.get(commanderId)
-        if (commander !== undefined) claimDeferredTeamModel(agent, commander)
-      }
-    }
     const modelSelection = agent.model.current()
-    if (messages.length > 0) ctx.logger.info(`arch-team pre-step: Session ${agent.id}, declared=${String(declaredPreset(agent))}, composed=${String(ctx.agentPresets.composedPreset(agent.ctx))}, role=${String(role)}, installed=${String(disposers.has(agent))}, tools=${ctx.tools.definitions(agent).map(tool => tool.name).filter(name => name.startsWith('team_')).join(',')}`)
+    if (messages.length > 0) {
+      ctx.logger.info(
+        `gemini-team pre-step: Session ${agent.id}, declared=${String(declaredPreset(agent))}, `
+        + `composed=${String(ctx.agentPresets.composedPreset(agent.ctx))}, role=${String(role)}, `
+        + `installed=${String(disposers.has(agent))}, tools=${ctx.tools.definitions(agent)
+          .map(tool => tool.name)
+          .filter(name => name.startsWith('team_') || name.startsWith('report_') || name.startsWith('ask_') || name.startsWith('reply_'))
+          .join(',')}`,
+      )
+    }
     if (role) assertConfigured(agent, role)
     if (role) {
       if (modelSelection === undefined) throw new Error(`Session ${agent.id}: role ${role} has no model selection`)
@@ -147,7 +158,7 @@ export async function apply(ctx: Context): Promise<void> {
       const toolSetNames = [...resolved.view(agent).keys()]
       resolved.dispose()
       if (!toolSetNames.includes('team_status')) {
-        throw new Error(`Session ${agent.id}: role ${role} is installed but the step tool set is missing team_status (${toolSetNames.join(', ') || 'empty'})`)
+        throw new Error(`Session ${agent.id}: role ${role} is installed but the tool set is missing team_status`)
       }
     }
     const composed = ctx.agentPresets.composedPreset(agent.ctx)
@@ -155,32 +166,26 @@ export async function apply(ctx: Context): Promise<void> {
       throw new Error(`Session ${agent.id}: declared preset ${String(declaredPreset(agent))} is not composed (${composed})`)
     }
     const actorState = role === undefined ? null : store.read(agent.session)
-    const rootState = actorState?.role === 'architect'
+    const rootState = actorState?.role === 'pollux'
       ? actorState
       : actorState === null ? null : store.read(SessionId(actorState.rootSessionId))
     const ignoredSettlementSenders = new Set<string>()
-    if (role === 'architect') {
-      const commander = rootState?.role === 'architect' ? rootState.team.members.commander : undefined
-      if (commander) ignoredSettlementSenders.add(commander.childId)
-    } else if (role === 'commander' && rootState?.role === 'architect') {
-      for (const memberRole of specialistRoles) {
-        const member = rootState.team.members[memberRole]
-        if (member) ignoredSettlementSenders.add(member.childId)
-      }
+    if (role === 'pollux' && rootState?.role === 'pollux' && rootState.castor !== undefined) {
+      ignoredSettlementSenders.add(rootState.castor.childId)
     }
-    const stored = rootState?.role === 'architect' ? rootState : null
-    const waiting = role === 'architect' && stored?.waitingUser === true
+    const stored = rootState?.role === 'pollux' ? rootState : null
+    const waiting = role === 'pollux' && stored?.waitingUser === true
     const partition = partitionWaitingInput(messages, ignoredSettlementSenders)
     for (const message of partition.ignored) {
       if (message.source.kind !== 'subagent-settled') continue
       ctx.logger.info(
-        `arch-team ignored fixed subagent settlement: session=${agent.id} `
+        `gemini-team ignored subagent settlement: session=${agent.id} `
         + `sender=${message.source.senderSessionId ?? 'unknown'} `
         + `stopReason=${message.source.stopReason ?? 'unknown'} summary=${message.source.summary}`,
       )
     }
     let deferred: readonly (typeof messages)[number][] = []
-    if (role === 'architect' && step === 1 && waiting) {
+    if (role === 'pollux' && step === 1 && waiting) {
       if (partition.user.length === 0) {
         for (const message of [...partition.deferred, ...partition.immediate]) agent.inject(message)
         return { kind: 'reject' }
@@ -191,8 +196,8 @@ export async function apply(ctx: Context): Promise<void> {
     }
     const userInputs = partition.user.filter(message =>
       message.content.some(block => block.type === 'text' && block.text.trim().length > 0))
-    if (role === 'architect' && userInputs.length > 0) {
-      await team.installArchitect(agent, signal)
+    if (role === 'pollux' && userInputs.length > 0) {
+      await team.installPollux(agent, signal)
       await team.ensureTeam(agent, signal)
       await interactions.recordUserInput(agent, userInputs.length)
     }
@@ -215,23 +220,14 @@ export async function apply(ctx: Context): Promise<void> {
       signal,
     })
   })
+
   ctx.on('agent/turn-stopping', async ({ agent, turn, signal }) => {
     const role = roleForPreset(declaredPreset(agent))
-    if (role === 'architect') {
-      await interactions.reconcileTerminal(agent, turn, signal)
-      await interactions.recordUserReply(agent, turn)
-    }
-    if (role !== 'commander') return
-    const commander = agent
-    const root = await team.contextOf(commander)
-    for (const memberRole of specialistRoles) {
-      const childId = root.members[memberRole]?.childId
-      if (childId === undefined) continue
-      const id = SessionId(childId)
-      const member = ctx.agents.get(id)
-      if (member !== undefined) syncTeamMemberModel(member, commander)
-    }
+    if (role !== 'pollux') return
+    await interactions.reconcileTerminal(agent, turn, signal)
+    await interactions.recordUserReply(agent, turn)
   })
+
   ctx.effect(() => async () => {
     await supervisor.stop()
     interactions.dispose()
@@ -239,10 +235,11 @@ export async function apply(ctx: Context): Promise<void> {
     for (const dispose of disposers.values()) dispose()
     disposers.clear()
   })
+
   const { agentPresetProjectionDefinition } = await import('@deepseek-ai/dsh-agent-preset-registry')
   presetProjection = await ctx.sessionProjections.register(agentPresetProjectionDefinition)
   await ctx.sessionProjections.register(replayContextProjectionDefinition)
   for (const agent of ctx.agents.list()) configure(agent)
   supervisor.request()
-  ctx.logger.info('archTeam storage domain opened')
+  ctx.logger.info('geminiTeam storage domain opened')
 }

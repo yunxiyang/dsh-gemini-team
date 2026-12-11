@@ -6,10 +6,10 @@ import { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-user-questions'
-import { appendUserDisplay } from '../architect-terminal.ts'
+import { appendUserDisplay } from '../pollux-terminal.ts'
 import type { Role } from '../roles.ts'
 
-const ASK_ID = 'architect-cache-prefix'
+const ASK_ID = 'pollux-cache-prefix'
 const ASK_LABEL_COMPACT = '先压缩'
 const ASK_LABEL_CONTINUE = '直接继续'
 
@@ -38,7 +38,7 @@ interface CommandExecution {
   }
 }
 
-interface CommandExecutor {
+interface CommandRuntime {
   execute(
     agent: Agent,
     line: string,
@@ -115,7 +115,7 @@ function sessionFingerprint(agent: Agent): Fingerprint | undefined {
 function changeReasons(previous: Fingerprint, current: Fingerprint): string[] {
   const reasons: string[] = []
   if (previous.config !== current.config) reasons.push('模型或推理配置')
-  if (previous.system !== current.system) reasons.push('架构师提示词')
+  if (previous.system !== current.system) reasons.push('Pollux提示词')
   if (previous.tools !== current.tools) reasons.push('工具定义')
   if (previous.toolHistory !== current.toolHistory) reasons.push('工具历史')
   return reasons
@@ -127,7 +127,7 @@ export class CacheGuard {
   constructor(private readonly ctx: Context) {}
 
   async guard(input: GuardInput): Promise<PreStepDecision> {
-    if (input.role !== 'architect'
+    if (input.role !== 'pollux'
       || input.step !== 1
       || input.decision.kind !== 'enter') {
       return input.decision
@@ -148,11 +148,11 @@ export class CacheGuard {
       questions: [{
         id: ASK_ID,
         header: '缓存可能失效',
-        question: `架构师的请求前缀发生变化（${reasons.join('、')}），现有缓存可能无法复用。是否先压缩当前上下文？`,
+        question: `Pollux的请求前缀发生变化（${reasons.join('、')}），现有缓存可能无法复用。是否先压缩当前上下文？`,
         options: [
           {
             label: ASK_LABEL_COMPACT,
-            description: '先压缩架构师上下文，压缩成功后再开始本次 turn。',
+            description: '先压缩Pollux上下文，压缩成功后再开始本次 turn。',
           },
           {
             label: ASK_LABEL_CONTINUE,
@@ -206,9 +206,9 @@ export class CacheGuard {
     void (async () => {
       try {
         await agent.whenIdle()
-        const commands = this.ctx.get('commands') as CommandExecutor | undefined
+        const commands = this.ctx.get('commands') as CommandRuntime | undefined
         if (commands === undefined) {
-          throw new Error('架构师当前没有可用的命令服务')
+          throw new Error('Pollux当前没有可用的命令服务')
         }
         const execution = await commands.execute(
           agent,
@@ -217,7 +217,7 @@ export class CacheGuard {
           new AbortController().signal,
         )
         if (execution === undefined) {
-          throw new Error('架构师当前没有可执行的 /compact 命令')
+          throw new Error('Pollux当前没有可执行的 /compact 命令')
         }
         if (execution.result.kind === 'error') {
           throw new Error(execution.result.text ?? '/compact 失败')

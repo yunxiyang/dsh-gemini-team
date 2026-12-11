@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { snapshotSchema } from '../src/state/schema.ts'
 import { activeTaskCount, activeTaskRule } from '../src/task-list.ts'
 
-describe('architect task list', () => {
+describe('pollux task list', () => {
   it('counts explicit active markers and ignores inactive tasks', () => {
     const content = [
       '- title: 当前任务',
@@ -44,16 +44,16 @@ describe('architect task list', () => {
     expect(activeTaskRule(content)).toBe('multiple')
   })
 
-  it('keeps taskList optional for existing architect snapshots', () => {
+  it('keeps taskList optional for existing pollux snapshots', () => {
     expect(snapshotSchema.parse({
       schemaVersion: 1,
       revision: 1,
       rootSessionId: 'root',
       sessionId: 'root',
-      role: 'architect',
+      role: 'pollux',
       activeTask: false,
       waitingUser: false,
-      team: { state: 'initializing', members: {} },
+      castor: { childId: 'castor' },
     })).not.toHaveProperty('taskList')
   })
 })

@@ -2,7 +2,7 @@ import { defineConfig } from 'tsdown'
 
 export default defineConfig([
   {
-    entry: ['src/index.ts', 'src/architect-compaction.ts'],
+    entry: ['src/index.ts', 'src/pollux-compaction.ts'],
     format: 'esm',
     fixedExtension: false,
     outDir: 'lib',
@@ -31,7 +31,7 @@ export default defineConfig([
     },
     outputOptions: {
       entryFileNames: 'client.js',
-      banner: 'window.__ModuleLoader__.load({ id: "dsh-arch-team", factory: (require) => {',
+      banner: 'window.__ModuleLoader__.load({ id: "dsh-gemini-team", factory: (require) => {',
       footer: 'return module.exports; } });',
       intro: 'var module = { exports: {} }; var exports = module.exports;',
     },

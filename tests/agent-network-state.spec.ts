@@ -12,8 +12,8 @@ function forest(): AgentNetworkForest {
     waitingUser: false,
     edges: [],
     nodes: [{
-      id: 'architect',
-      label: 'architect',
+      id: 'pollux',
+      label: 'pollux',
       depth: 0,
       family: 0,
       running: false,
@@ -42,7 +42,7 @@ describe('agent network working state', () => {
       waitingUser: false,
       entries: [],
       agents: {
-        architect: { sessionId: 'architect', role: 'architect', running: true },
+        pollux: { sessionId: 'pollux', role: 'pollux', running: true },
       },
     })
 
@@ -55,34 +55,26 @@ describe('agent network working state', () => {
     expect(sessionStatusOf(true, false)).toBe('waiting-user')
   })
 
-  it('labels team members with English role ids when live role state is unavailable', () => {
+  it('labels the two Agent roles from preset state', () => {
     const snapshot = agentNetworkFromSnapshot({
       byId: {
-        architect: {
+        pollux: {
           running: false,
           updatedAt: 0,
           displayTitle: '主会话',
-          projectionValues: { agentPreset: 'arch-team-architect' },
+          projectionValues: { agentPreset: 'pollux' },
         },
-        commander: {
+        castor: {
           running: false,
           updatedAt: 0,
           origin: 'subagent',
-          parentId: 'architect',
-          displayTitle: '指挥官',
-          projectionValues: { agentPreset: 'arch-team-commander' },
-        },
-        searcher: {
-          running: false,
-          updatedAt: 0,
-          origin: 'subagent',
-          parentId: 'commander',
-          displayTitle: '检索员',
-          projectionValues: { agentPreset: 'arch-team-searcher' },
+          parentId: 'pollux',
+          displayTitle: 'Castor',
+          projectionValues: { agentPreset: 'castor' },
         },
       },
-    }, 'architect')
+    }, 'pollux')
 
-    expect(snapshot?.nodes.map(node => node.label)).toEqual(['architect', 'commander', 'searcher'])
+    expect(snapshot?.nodes.map(node => node.label)).toEqual(['pollux', 'castor'])
   })
 })

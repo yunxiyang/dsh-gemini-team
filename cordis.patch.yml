@@ -1,18 +1,16 @@
 - id: subagent
   config:
-    maxDepth: 2
+    maxDepth: 1
 
 - insert:
-    - id: arch-team
-      name: dsh-arch-team
+    - id: gemini-team
+      name: dsh-gemini-team
 
-    # Architect and commander coordinate the team through plugin-injected tools
-    # only. Every role preset also mounts its own isolated compaction lifecycle.
-    - id: arch-team-architect
+    - id: pollux
       name: '@deepseek-ai/dsh-agent-preset'
       config:
-        id: arch-team-architect
-        name: "架构师"
+        id: pollux
+        name: "Pollux"
         plugins:
           - id: compaction
             name: cordis:group
@@ -21,8 +19,8 @@
               compaction: true
               toolResultPruner: true
             config:
-              - id: architect-compaction
-                name: 'dsh-arch-team/architect-compaction'
+              - id: pollux-compaction
+                name: 'dsh-gemini-team/pollux-compaction'
                 config:
                   dedupWindow: 3
                   retainRatio: 0.5
@@ -35,38 +33,12 @@
                   thresholdChars: 8192
                   headChars: 4096
                   tailChars: 1024
-    - id: arch-team-commander
-      name: '@deepseek-ai/dsh-agent-preset'
-      config:
-        id: arch-team-commander
-        name: "指挥官"
-        plugins:
-          - id: compaction
-            name: cordis:group
-            group: true
-            isolate:
-              compaction: true
-              toolResultPruner: true
-            config:
-              - id: compaction-basic
-                name: '@deepseek-ai/dsh-compaction-basic'
-              - id: command-compact
-                name: '@deepseek-ai/dsh-command-compact'
-              - id: tool-result-pruner
-                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
-                config:
-                  thresholdChars: 8192
-                  headChars: 4096
-                  tailChars: 1024
 
-    # Professional members inherit the standard working tool set. Each role is
-    # bounded by its delivery contract and the per-role write guard, not by a
-    # tool mask.
-    - id: arch-team-explorer
+    - id: castor
       name: '@deepseek-ai/dsh-agent-preset'
       config:
-        id: arch-team-explorer
-        name: "探索者"
+        id: castor
+        name: "Castor"
         plugins:
           - id: tool-bash
             name: '@deepseek-ai/dsh-tool-bash'
@@ -90,29 +62,6 @@
             name: '@deepseek-ai/dsh-skill-filesystem'
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
-          - id: compaction
-            name: cordis:group
-            group: true
-            isolate:
-              compaction: true
-              toolResultPruner: true
-            config:
-              - id: compaction-basic
-                name: '@deepseek-ai/dsh-compaction-basic'
-              - id: command-compact
-                name: '@deepseek-ai/dsh-command-compact'
-              - id: tool-result-pruner
-                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
-                config:
-                  thresholdChars: 8192
-                  headChars: 4096
-                  tailChars: 1024
-    - id: arch-team-searcher
-      name: '@deepseek-ai/dsh-agent-preset'
-      config:
-        id: arch-team-searcher
-        name: "检索员"
-        plugins:
           - id: tool-web
             name: '@deepseek-ai/dsh-tool-web'
             config:
@@ -120,143 +69,6 @@
               fetch: true
           - id: time-context
             name: '@deepseek-ai/dsh-time-context'
-          - id: compaction
-            name: cordis:group
-            group: true
-            isolate:
-              compaction: true
-              toolResultPruner: true
-            config:
-              - id: compaction-basic
-                name: '@deepseek-ai/dsh-compaction-basic'
-              - id: command-compact
-                name: '@deepseek-ai/dsh-command-compact'
-              - id: tool-result-pruner
-                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
-                config:
-                  thresholdChars: 8192
-                  headChars: 4096
-                  tailChars: 1024
-    - id: arch-team-executor
-      name: '@deepseek-ai/dsh-agent-preset'
-      config:
-        id: arch-team-executor
-        name: "执行者"
-        plugins:
-          - id: tool-bash
-            name: '@deepseek-ai/dsh-tool-bash'
-            disabled: !!js process.platform === 'win32'
-          - id: tool-pwsh
-            name: '@deepseek-ai/dsh-tool-pwsh'
-            disabled: !!js process.platform !== 'win32'
-          - id: tool-fs
-            name: '@deepseek-ai/dsh-tool-fs'
-            config:
-              applyPatch: false
-          - id: tool-fs-search
-            name: '@deepseek-ai/dsh-tool-fs-search'
-            config:
-              sampleOverCapGlobResults: false
-          - id: tool-jobs
-            name: '@deepseek-ai/dsh-tool-jobs'
-          - id: tool-schedule
-            name: '@deepseek-ai/dsh-tool-schedule'
-          - id: skill-filesystem
-            name: '@deepseek-ai/dsh-skill-filesystem'
-          - id: tool-skill
-            name: '@deepseek-ai/dsh-tool-skill'
-          - id: compaction
-            name: cordis:group
-            group: true
-            isolate:
-              compaction: true
-              toolResultPruner: true
-            config:
-              - id: compaction-basic
-                name: '@deepseek-ai/dsh-compaction-basic'
-              - id: command-compact
-                name: '@deepseek-ai/dsh-command-compact'
-              - id: tool-result-pruner
-                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
-                config:
-                  thresholdChars: 8192
-                  headChars: 4096
-                  tailChars: 1024
-    - id: arch-team-reviewer
-      name: '@deepseek-ai/dsh-agent-preset'
-      config:
-        id: arch-team-reviewer
-        name: "审查官"
-        plugins:
-          - id: tool-bash
-            name: '@deepseek-ai/dsh-tool-bash'
-            disabled: !!js process.platform === 'win32'
-          - id: tool-pwsh
-            name: '@deepseek-ai/dsh-tool-pwsh'
-            disabled: !!js process.platform !== 'win32'
-          - id: tool-fs
-            name: '@deepseek-ai/dsh-tool-fs'
-            config:
-              applyPatch: false
-          - id: tool-fs-search
-            name: '@deepseek-ai/dsh-tool-fs-search'
-            config:
-              sampleOverCapGlobResults: false
-          - id: tool-jobs
-            name: '@deepseek-ai/dsh-tool-jobs'
-          - id: tool-schedule
-            name: '@deepseek-ai/dsh-tool-schedule'
-          - id: skill-filesystem
-            name: '@deepseek-ai/dsh-skill-filesystem'
-          - id: tool-skill
-            name: '@deepseek-ai/dsh-tool-skill'
-          - id: compaction
-            name: cordis:group
-            group: true
-            isolate:
-              compaction: true
-              toolResultPruner: true
-            config:
-              - id: compaction-basic
-                name: '@deepseek-ai/dsh-compaction-basic'
-              - id: command-compact
-                name: '@deepseek-ai/dsh-command-compact'
-              - id: tool-result-pruner
-                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
-                config:
-                  thresholdChars: 8192
-                  headChars: 4096
-                  tailChars: 1024
-    - id: arch-team-operator
-      name: '@deepseek-ai/dsh-agent-preset'
-      config:
-        id: arch-team-operator
-        name: "操作员"
-        plugins:
-          - id: tool-bash
-            name: '@deepseek-ai/dsh-tool-bash'
-            disabled: !!js process.platform === 'win32'
-          - id: tool-pwsh
-            name: '@deepseek-ai/dsh-tool-pwsh'
-            disabled: !!js process.platform !== 'win32'
-          - id: tool-fs
-            name: '@deepseek-ai/dsh-tool-fs'
-            config:
-              write: false
-              edit: false
-              applyPatch: false
-          - id: tool-fs-search
-            name: '@deepseek-ai/dsh-tool-fs-search'
-            config:
-              sampleOverCapGlobResults: false
-          - id: tool-jobs
-            name: '@deepseek-ai/dsh-tool-jobs'
-          - id: tool-schedule
-            name: '@deepseek-ai/dsh-tool-schedule'
-          - id: skill-filesystem
-            name: '@deepseek-ai/dsh-skill-filesystem'
-          - id: tool-skill
-            name: '@deepseek-ai/dsh-tool-skill'
           - id: compaction
             name: cordis:group
             group: true

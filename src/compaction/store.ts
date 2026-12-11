@@ -57,7 +57,7 @@ export interface RecordedFact extends MemoryRow {
 
 export function defaultDatabasePath(sessionId: string): string {
   const root = process.env.DSH_HOME ?? join(homedir(), '.dsh')
-  return join(root, 'storages', 'arch_team', 'architect_memory', `${sessionId}.sqlite`)
+  return join(root, 'storages', 'gemini_team', 'pollux_memory', `${sessionId}.sqlite`)
 }
 
 function numberOrNull(value: unknown): number | null {
@@ -88,7 +88,7 @@ function rowSnapshot(value: unknown): SnapshotRow | null {
     || typeof row.attempt_key !== 'string' || typeof row.status !== 'string'
     || typeof row.source_start_seq !== 'number' || typeof row.source_through_seq !== 'number'
     || typeof row.surface_start_seq !== 'number' || typeof row.surface_end_seq !== 'number') {
-    throw new Error('architect memory snapshot row is malformed')
+    throw new Error('pollux memory snapshot row is malformed')
   }
   return {
     snapshotId: row.snapshot_id,
@@ -108,13 +108,13 @@ function rowSnapshot(value: unknown): SnapshotRow | null {
 
 function rowMemory(value: unknown): MemoryRow {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('architect memory event row is malformed')
+    throw new Error('pollux memory event row is malformed')
   }
   const row = value as Record<string, unknown>
   if (typeof row.event_key !== 'string' || typeof row.statement !== 'string'
     || typeof row.source_ref !== 'string' || typeof row.event_time !== 'number'
     || typeof row.source_seq !== 'number') {
-    throw new Error('architect memory event row is malformed')
+    throw new Error('pollux memory event row is malformed')
   }
   return {
     eventKey: row.event_key,
@@ -132,7 +132,7 @@ function rowSegmentState(value: unknown): SegmentStateRow | undefined {
   const row = value as Record<string, unknown>
   if (typeof row.run_id !== 'string' || typeof row.status !== 'string'
     || typeof row.applied !== 'number') {
-    throw new Error('architect compaction run row is malformed')
+    throw new Error('pollux compaction run row is malformed')
   }
   return {
     runId: row.run_id,
@@ -150,7 +150,7 @@ function tokensOf(statement: string): number {
   return Math.ceil((statement.length + 3) / 2) + 8
 }
 
-export class ArchitectMemoryStore {
+export class PolluxMemoryStore {
   private readonly db: DatabaseSync
   readonly sessionId: string
   readonly path: string
@@ -197,7 +197,7 @@ export class ArchitectMemoryStore {
         ON snapshot(session_id, attempt_key);
       CREATE INDEX IF NOT EXISTS snapshot_compaction
         ON snapshot(session_id, compaction_id, status);
-      CREATE TABLE IF NOT EXISTS snapshot_member (
+      CREATE TABLE IF NOT EXISTS snapshot_fact (
         snapshot_id TEXT NOT NULL,
         event_key TEXT NOT NULL,
         created_at INTEGER NOT NULL,
@@ -277,7 +277,7 @@ export class ArchitectMemoryStore {
       FROM session_state
       WHERE session_id = ?
     `).get(this.sessionId))
-    if (row === null) throw new Error(`Session ${this.sessionId}: architect memory state is missing`)
+    if (row === null) throw new Error(`Session ${this.sessionId}: pollux memory state is missing`)
     return row
   }
 
@@ -333,8 +333,8 @@ export class ArchitectMemoryStore {
       )
       if (state.activeSnapshotId !== null) {
         this.db.prepare(`
-          INSERT INTO snapshot_member (snapshot_id, event_key, created_at)
-          SELECT ?, event_key, ? FROM snapshot_member WHERE snapshot_id = ?
+          INSERT INTO snapshot_fact (snapshot_id, event_key, created_at)
+          SELECT ?, event_key, ? FROM snapshot_fact WHERE snapshot_id = ?
         `).run(snapshotId, at, state.activeSnapshotId)
       }
       this.db.exec('COMMIT')
@@ -425,13 +425,13 @@ export class ArchitectMemoryStore {
       SELECT window_index, attempt_key, segment_index FROM compaction_run WHERE run_id = ?
     `).get(runId)
     if (row === null || typeof row !== 'object' || Array.isArray(row)) {
-      throw new Error(`architect compaction run ${runId} is unavailable`)
+      throw new Error(`pollux compaction run ${runId} is unavailable`)
     }
     const record = row as Record<string, unknown>
     const current = numberOrNull(record.window_index)
     if (current !== null) return current
     if (typeof record.attempt_key !== 'string' || typeof record.segment_index !== 'number') {
-      throw new Error(`architect compaction run ${runId} has malformed window identity`)
+      throw new Error(`pollux compaction run ${runId} has malformed window identity`)
     }
     const runMax = this.db.prepare(`
       SELECT MAX(window_index) AS window_index FROM compaction_run WHERE session_id = ?
@@ -565,7 +565,7 @@ export class ArchitectMemoryStore {
       SELECT e.event_key, e.statement, e.source_ref, e.event_time,
              e.source_seq, e.turn, e.step
       FROM memory_event e
-      JOIN snapshot_member m ON m.event_key = e.event_key
+      JOIN snapshot_fact m ON m.event_key = e.event_key
       WHERE m.snapshot_id = ?
       ORDER BY e.event_time ASC, e.source_seq ASC
     `).all(snapshotId).map(rowMemory)
@@ -577,7 +577,7 @@ export class ArchitectMemoryStore {
       SELECT e.event_key, e.statement, e.source_ref, e.event_time,
              e.source_seq, e.turn, e.step
       FROM memory_event e
-      JOIN snapshot_member m ON m.event_key = e.event_key
+      JOIN snapshot_fact m ON m.event_key = e.event_key
       WHERE m.snapshot_id = ?
         AND e.window_index >= ?
         AND e.window_index < ?
@@ -603,12 +603,12 @@ export class ArchitectMemoryStore {
     const newEvents = new Map<string, MemoryRow>()
     const at = now()
     const windowIndex = this.windowIndexForRun(runId)
-    const insertMember = this.db.prepare(`
-      INSERT OR IGNORE INTO snapshot_member (snapshot_id, event_key, created_at)
+    const insertFact = this.db.prepare(`
+      INSERT OR IGNORE INTO snapshot_fact (snapshot_id, event_key, created_at)
       VALUES (?, ?, ?)
     `)
-    const deleteMember = this.db.prepare(`
-      DELETE FROM snapshot_member WHERE snapshot_id = ? AND event_key = ?
+    const deleteFact = this.db.prepare(`
+      DELETE FROM snapshot_fact WHERE snapshot_id = ? AND event_key = ?
     `)
     const insertLink = this.db.prepare(`
       INSERT INTO memory_link (from_event_key, to_event_key, relation, created_at)
@@ -671,9 +671,9 @@ export class ArchitectMemoryStore {
             step: fact.step,
           }
         }
-        insertMember.run(snapshot.snapshotId, activeEventKey, at)
+        insertFact.run(snapshot.snapshotId, activeEventKey, at)
         for (const previous of prior) {
-          deleteMember.run(snapshot.snapshotId, previous.eventKey)
+          deleteFact.run(snapshot.snapshotId, previous.eventKey)
           insertLink.run(
             previous.eventKey,
             activeEventKey,
@@ -699,13 +699,13 @@ export class ArchitectMemoryStore {
     readonly factCount: number
   } {
     if (!Number.isSafeInteger(maxTokens) || maxTokens <= 0) {
-      throw new Error(`architect memory snapshot maxTokens must be a positive integer, got ${String(maxTokens)}`)
+      throw new Error(`pollux memory snapshot maxTokens must be a positive integer, got ${String(maxTokens)}`)
     }
     const rows = this.db.prepare(`
       SELECT e.event_key, e.statement, e.source_ref, e.event_time,
              e.source_seq, e.turn, e.step
       FROM memory_event e
-      JOIN snapshot_member m ON m.event_key = e.event_key
+      JOIN snapshot_fact m ON m.event_key = e.event_key
       WHERE m.snapshot_id = ?
       ORDER BY e.event_time DESC, e.source_seq DESC
     `).all(snapshotId).map(rowMemory)

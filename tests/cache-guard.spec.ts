@@ -31,10 +31,10 @@ function fixture(input: {
   const baselineTools = input.baselineTools ?? [tool('reply_user')]
   const currentTools = input.currentTools ?? baselineTools
   const ask = vi.fn(async () => ({
-    answers: [{ id: 'architect-cache-prefix', selected: [input.choose] }],
+    answers: [{ id: 'pollux-cache-prefix', selected: [input.choose] }],
   }))
   const execute = vi.fn(async () => ({
-    commandId: 'architect-cache-compact',
+    commandId: 'pollux-cache-compact',
     result: { kind: 'success' as const, text: 'Compacted' },
   }))
   const send = vi.fn()
@@ -50,7 +50,7 @@ function fixture(input: {
         role: 'system' as const,
         source: { kind: 'system-prompt' as const },
         id: 'system',
-        content: [{ type: 'text' as const, text: 'architect prompt' }],
+        content: [{ type: 'text' as const, text: 'pollux prompt' }],
       },
     },
   }
@@ -70,7 +70,7 @@ function fixture(input: {
     toolHistory: () => toolHistory,
   }
   const agent = {
-    id: 'architect',
+    id: 'pollux',
     session,
     ctx: {
       tools: {
@@ -79,7 +79,7 @@ function fixture(input: {
       },
       systemPrompt: {
         assemble: async () => ({
-          sections: [{ name: 'architect', text: 'architect prompt' }],
+          sections: [{ name: 'pollux', text: 'pollux prompt' }],
           contexts: [],
           variables: {},
           tools: currentTools,
@@ -101,16 +101,16 @@ function fixture(input: {
   return { agent, ask, execute, send, guard, decision, message, session, systemEvent, toolHistory }
 }
 
-describe('architect cache guard', () => {
-  it('does nothing for non-architect roles', async () => {
+describe('pollux cache guard', () => {
+  it('does nothing for non-pollux roles', async () => {
     const f = fixture({
       choose: '直接继续',
-      currentTools: [tool('delegate')],
+      currentTools: [tool('start_work')],
     })
 
     await expect(f.guard.guard({
       agent: f.agent,
-      role: 'commander',
+      role: 'castor',
       step: 1,
       messages: [f.message],
       selection,
@@ -124,12 +124,12 @@ describe('architect cache guard', () => {
     const f = fixture({
       choose: '直接继续',
       baselineTools: [tool('reply_user')],
-      currentTools: [tool('delegate')],
+      currentTools: [tool('start_work')],
     })
 
     await expect(f.guard.guard({
       agent: f.agent,
-      role: 'architect',
+      role: 'pollux',
       step: 1,
       messages: [f.message],
       selection,
@@ -147,13 +147,13 @@ describe('architect cache guard', () => {
   it('does not ask when tool schemas differ only by order', async () => {
     const f = fixture({
       choose: '直接继续',
-      baselineTools: [tool('reply_user'), tool('delegate')],
-      currentTools: [tool('delegate'), tool('reply_user')],
+      baselineTools: [tool('reply_user'), tool('start_work')],
+      currentTools: [tool('start_work'), tool('reply_user')],
     })
 
     await expect(f.guard.guard({
       agent: f.agent,
-      role: 'architect',
+      role: 'pollux',
       step: 1,
       messages: [f.message],
       selection,
@@ -167,12 +167,12 @@ describe('architect cache guard', () => {
     const f = fixture({
       choose: '先压缩',
       baselineTools: [tool('reply_user')],
-      currentTools: [tool('delegate')],
+      currentTools: [tool('start_work')],
     })
 
     await expect(f.guard.guard({
       agent: f.agent,
-      role: 'architect',
+      role: 'pollux',
       step: 1,
       messages: [f.message],
       selection,

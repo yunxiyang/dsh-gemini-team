@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { Domain, KvTable } from '@deepseek-ai/dsh-storage-domain'
-import { archTeamDomainSpec, ledgerSchema, snapshotSchema, type Ledger, type Snapshot } from './schema.ts'
+import { geminiTeamDomainSpec, ledgerSchema, snapshotSchema, type Ledger, type Snapshot } from './schema.ts'
 
 type Change = (previous: Snapshot | null) => Snapshot
 type LedgerChange = (previous: Ledger | null) => Ledger
@@ -14,13 +14,13 @@ function sessionIdOf(session: SessionRef): SessionId {
 export class StateStore {
   private readonly locks = new Map<SessionId, Promise<void>>()
   private constructor(
-    private readonly domain: Domain<typeof archTeamDomainSpec>,
+    private readonly domain: Domain<typeof geminiTeamDomainSpec>,
     private readonly table: KvTable<SessionId, Snapshot>,
     private readonly ledgerTable: KvTable<SessionId, Ledger>,
   ) {}
 
   static async open(ctx: Pick<Context, 'storageDomain'>): Promise<StateStore> {
-    const domain = await ctx.storageDomain.open(archTeamDomainSpec)
+    const domain = await ctx.storageDomain.open(geminiTeamDomainSpec)
     return new StateStore(domain, domain.table('sessions'), domain.table('ledgers'))
   }
 
@@ -60,7 +60,7 @@ export class StateStore {
     const sessionId = sessionIdOf(session)
     const next = snapshotSchema.parse(build(null))
     if (next.sessionId !== sessionId || next.rootSessionId !== next.sessionId) {
-      throw new Error(`Session ${sessionId}: invalid new arch-team root identity`)
+      throw new Error(`Session ${sessionId}: invalid new gemini-team root identity`)
     }
     await this.table.put(sessionId, next)
     return next
@@ -80,7 +80,7 @@ export class StateStore {
     const next = snapshotSchema.parse(change(previous))
     if (next.rootSessionId !== rootId || next.sessionId !== sessionId || next.revision !== (previous?.revision ?? 0) + 1
       || (previous && (previous.rootSessionId !== rootId || previous.role !== next.role))) {
-      throw new Error(`Session ${sessionId}: invalid arch-team identity or revision`)
+      throw new Error(`Session ${sessionId}: invalid gemini-team identity or revision`)
     }
     await this.table.put(sessionId, next)
     return next

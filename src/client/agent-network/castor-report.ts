@@ -1,4 +1,4 @@
-export interface CommanderReport {
+export interface CastorReport {
   readonly kind: 'report-msg' | 'report-close'
   readonly outcome?: 'result' | 'failure'
   readonly text: string
@@ -6,7 +6,7 @@ export interface CommanderReport {
 
 const header = /\bTeam (report-msg|report-close(?: \((result|failure)\))?)\n\n/
 
-export function parseCommanderReportText(content: string): CommanderReport | null {
+export function parseCastorReportText(content: string): CastorReport | null {
   const match = header.exec(content)
   if (match === null || match.index === undefined) return null
   const text = content.slice(match.index + match[0].length).trim()

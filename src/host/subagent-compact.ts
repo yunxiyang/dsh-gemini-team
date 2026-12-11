@@ -1,11 +1,10 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type { CompactionResult } from '@deepseek-ai/dsh-compaction'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { presetId } from '../roles.ts'
 import type { StateStore } from '../state/store.ts'
 
-export const MEMBER_COMPACT_ROUTE = '/api/dsh-arch-team/member-compact'
+export const CASTOR_COMPACT_ROUTE = '/api/dsh-gemini-team/castor-compact'
 
 interface ConnectionHostFace {
   fetch?: {
@@ -32,21 +31,20 @@ function recordOf(value: unknown): Record<string, unknown> | null {
     : null
 }
 
-async function compactMember(
+async function compactCastor(
   ctx: Context,
   store: StateStore,
   sessionId: string,
   signal: AbortSignal,
 ): Promise<Response> {
   const id = SessionId(sessionId)
-  const member = await store.readStored(id)
-  if (member === null || member.role === 'architect') {
-    return error('dsh-arch-team/not-member', `Session ${sessionId} is not an arch-team member`)
+  const castor = await store.readStored(id)
+  if (castor === null || castor.role !== 'castor') {
+    return error('dsh-gemini-team/not-castor', `Session ${sessionId} is not Castor`)
   }
-  const root = await store.readStored(SessionId(member.rootSessionId))
-  const assigned = root?.role === 'architect' && root.team.members[member.role]?.childId === sessionId
-  if (!assigned) {
-    return error('dsh-arch-team/not-member', `Session ${sessionId} is not assigned to this team`)
+  const root = await store.readStored(SessionId(castor.rootSessionId))
+  if (root?.role !== 'pollux' || root.castor?.childId !== sessionId) {
+    return error('dsh-gemini-team/not-castor', `Session ${sessionId} is not bound to Pollux`)
   }
   const operationSignal = AbortSignal.any([signal, AbortSignal.timeout(30 * 60 * 1000)])
   let agent = ctx.agents.get(id)
@@ -56,7 +54,7 @@ async function compactMember(
       resumeSessionId: id,
       signal: operationSignal,
       setup: async agentCtx => {
-        await ctx.agentPresets.mount(agentCtx, presetId(member.role))
+        await ctx.agentPresets.mount(agentCtx, presetId('castor'))
       },
     })
     agent = handle.agent
@@ -66,7 +64,7 @@ async function compactMember(
   try {
     const compaction = ctx.agentPresets.serviceFor(agent, 'compaction')
     if (compaction === undefined) {
-      return error('dsh-arch-team/compaction-unavailable', `Session ${sessionId} has no compaction backend`)
+      return error('dsh-gemini-team/compaction-unavailable', `Session ${sessionId} has no compaction backend`)
     }
     result = await compaction.compactNow(agent, operationSignal)
   } finally {
@@ -83,14 +81,13 @@ async function compactMember(
   })
 }
 
-/** Install the member compaction route outside the subagent-fenced Session Controller. */
 export function watchSubagentCompact(ctx: Context, store: StateStore): void {
   ctx.inject(['connection'], c => {
     const connection = c.get('connection') as ConnectionHostFace | undefined
     const register = connection?.fetch?.register
     if (typeof register !== 'function') return
     c.effect(() => register.call(connection?.fetch, {
-      path: MEMBER_COMPACT_ROUTE,
+      path: CASTOR_COMPACT_ROUTE,
       methods: ['POST'],
       requestBody: 'buffered',
       fetch: async request => {
@@ -98,20 +95,20 @@ export function watchSubagentCompact(ctx: Context, store: StateStore): void {
         try {
           sessionId = recordOf(await request.json())?.sessionId
         } catch {
-          return error('dsh-arch-team/bad-request', 'body is not JSON')
+          return error('dsh-gemini-team/bad-request', 'body is not JSON')
         }
         if (typeof sessionId !== 'string' || sessionId === '') {
-          return error('dsh-arch-team/bad-request', 'missing sessionId')
+          return error('dsh-gemini-team/bad-request', 'missing sessionId')
         }
         try {
-          return await compactMember(ctx, store, sessionId, request.signal)
+          return await compactCastor(ctx, store, sessionId, request.signal)
         } catch (reason) {
           return error(
-            'dsh-arch-team/compact-failed',
+            'dsh-gemini-team/compact-failed',
             reason instanceof Error ? reason.message : String(reason),
           )
         }
       },
-    }), 'dsh-arch-team: member compaction route')
+    }), 'dsh-gemini-team: Castor compaction route')
   })
 }

@@ -11,17 +11,17 @@ import { AgentNetworkPanel } from './agent-network/card.tsx'
 import { SessionStatusAction } from './agent-network/session-status.tsx'
 import { AGENT_NETWORK_STYLE_ID, agentNetworkStyles } from './agent-network/style.ts'
 import {
-  parseCommanderReportText,
-  type CommanderReport,
-} from './agent-network/commander-report.ts'
+  parseCastorReportText,
+  type CastorReport,
+} from './agent-network/castor-report.ts'
 import { TeamRecoveryAction } from './team-recovery.tsx'
 
 export { AgentNetworkCard } from './agent-network/card.tsx'
 export type { AgentNetworkCardProps, AgentNetworkPanelProps } from './agent-network/card.tsx'
 export type { AgentNetworkForest, AgentNetworkNode } from './agent-network/model.ts'
 
-const TAB_ID = 'arch-team-agent-network'
-const TAB_KIND = 'arch-team-agent-network'
+const TAB_ID = 'gemini-team-agent-network'
+const TAB_KIND = 'gemini-team-agent-network'
 
 interface TerminalDisplayData {
   readonly turn: number
@@ -30,15 +30,15 @@ interface TerminalDisplayData {
   readonly text: string
 }
 
-interface CommanderReportData extends CommanderReport {
+interface CastorReportData extends CastorReport {
   readonly seq: number
   readonly time: number
 }
 
 declare module '@deepseek-ai/dsh-client-ui-chat/client' {
   interface ChatNodeDataMap {
-    'arch-team-display': TerminalDisplayData
-    'arch-team-commander-report': CommanderReportData
+    'gemini-team-display': TerminalDisplayData
+    'castor-report': CastorReportData
   }
 }
 
@@ -47,7 +47,7 @@ interface TerminalDisplayState extends TerminalDisplayData {
 }
 
 interface UserDisplayEvent {
-  readonly type: 'plugin:dsh-arch-team/user-display'
+  readonly type: 'plugin:dsh-gemini-team/user-display'
   readonly seq: number
   readonly time: number
   readonly data: {
@@ -60,7 +60,7 @@ interface UserDisplayEvent {
 function userDisplayEvent(event: unknown): UserDisplayEvent | undefined {
   if (typeof event !== 'object' || event === null) return undefined
   const value = event as { type?: unknown }
-  return value.type === 'plugin:dsh-arch-team/user-display'
+  return value.type === 'plugin:dsh-gemini-team/user-display'
     ? event as UserDisplayEvent
     : undefined
 }
@@ -95,14 +95,14 @@ interface TerminalDisplayViewProps {
   t?: (key: string, params?: Record<string, unknown>) => string
 }
 
-interface CommanderReportViewProps {
+interface CastorReportViewProps {
   node: {
-    data: CommanderReportData
+    data: CastorReportData
   }
   t?: (key: string, params?: Record<string, unknown>) => string
 }
 
-export const name = 'arch-team-agent-network'
+export const name = 'gemini-team-agent-network'
 
 export const inject = ['commandUi', 'sessions', 'slots', 'sidebarRightTabs', 'uiConversation']
 
@@ -129,7 +129,7 @@ interface ClientContext extends Context {
 }
 
 const terminalDisplayDefinition: ConversationNodeDefinition<TerminalDisplayState> = {
-  kind: 'arch-team-display',
+  kind: 'gemini-team-display',
   target: 'chat',
   match: (event) => {
     const display = userDisplayEvent(event)
@@ -137,7 +137,7 @@ const terminalDisplayDefinition: ConversationNodeDefinition<TerminalDisplayState
   },
   start: (_context, match) => {
     const event = userDisplayEvent(match.event)
-    if (event === undefined) throw new Error('arch-team-display start requires plugin:dsh-arch-team/user-display')
+    if (event === undefined) throw new Error('gemini-team-display start requires plugin:dsh-gemini-team/user-display')
     return {
       seq: event.seq,
       time: event.time,
@@ -149,7 +149,7 @@ const terminalDisplayDefinition: ConversationNodeDefinition<TerminalDisplayState
   update: context => context.state,
   buildViewNode: context => context.state === undefined ? null : {
     key: context.key,
-    kind: 'arch-team-display',
+    kind: 'gemini-team-display',
     id: context.id,
     target: 'chat',
     anchorSeq: context.state.seq,
@@ -189,8 +189,8 @@ function TerminalDisplayView({ node, t }: TerminalDisplayViewProps) {
   )
 }
 
-const commanderReportDefinition: ConversationNodeDefinition<CommanderReportData> = {
-  kind: 'arch-team-commander-report',
+const castorReportDefinition: ConversationNodeDefinition<CastorReportData> = {
+  kind: 'castor-report',
   target: 'chat',
   match: (event) => {
     if (event.type !== 'user/message'
@@ -200,19 +200,19 @@ const commanderReportDefinition: ConversationNodeDefinition<CommanderReportData>
       .filter(block => block.type === 'text')
       .map(block => block.text)
       .join('')
-    return parseCommanderReportText(content) === null
+    return parseCastorReportText(content) === null
       ? null
       : { id: String(event.data.id), role: 'start', exclusive: true }
   },
   start: (_context, match) => {
     const event = match.event
-    if (event.type !== 'user/message') throw new Error('arch-team-commander-report start requires user/message')
+    if (event.type !== 'user/message') throw new Error('castor-report start requires user/message')
     const content = event.data.content
       .filter(block => block.type === 'text')
       .map(block => block.text)
       .join('')
-    const report = parseCommanderReportText(content)
-    if (report === null) throw new Error('arch-team-commander-report start requires a team report header')
+    const report = parseCastorReportText(content)
+    if (report === null) throw new Error('castor-report start requires a team report header')
     return {
       seq: event.seq,
       time: event.time,
@@ -222,7 +222,7 @@ const commanderReportDefinition: ConversationNodeDefinition<CommanderReportData>
   update: context => context.state,
   buildViewNode: context => context.state === undefined ? null : {
     key: context.key,
-    kind: 'arch-team-commander-report',
+    kind: 'castor-report',
     id: context.id,
     target: 'chat',
     anchorSeq: context.state.seq,
@@ -235,14 +235,14 @@ const commanderReportDefinition: ConversationNodeDefinition<CommanderReportData>
   },
 }
 
-function CommanderReportView({ node, t }: CommanderReportViewProps) {
+function CastorReportView({ node, t }: CastorReportViewProps) {
   const labels = useMarkdownLabels(t)
   const title = node.data.kind === 'report-msg'
-    ? '指挥官中间报告'
-    : node.data.outcome === 'failure' ? '指挥官最终报告 · 未完成' : '指挥官最终报告'
+    ? 'Castor中间报告'
+    : node.data.outcome === 'failure' ? 'Castor最终报告 · 未完成' : 'Castor最终报告'
   return (
-    <div className="atnet-commander-report" role="article">
-      <div className="atnet-commander-report-title">{title}</div>
+    <div className="atnet-castor-report" role="article">
+      <div className="atnet-castor-report-title">{title}</div>
       <MarkdownText text={node.data.text} labels={labels} />
     </div>
   )
@@ -303,7 +303,7 @@ function installStyles(): () => void {
     return () => existing.remove()
   }
   const style = document.createElement('style')
-  style.dataset.plugin = 'dsh-arch-team'
+  style.dataset.plugin = 'dsh-gemini-team'
   style.dataset.pluginCss = AGENT_NETWORK_STYLE_ID
   style.textContent = agentNetworkStyles
   document.head.appendChild(style)
@@ -312,11 +312,11 @@ function installStyles(): () => void {
 
 export function apply(raw: Context): void {
   const ctx = raw as ClientContext
-  ctx.effect(installStyles, 'arch-team-agent-network: styles')
-  ctx.effect(() => ctx.uiConversation.events.register(terminalDisplayDefinition), 'arch-team-terminal-display: node')
+  ctx.effect(installStyles, 'gemini-team-agent-network: styles')
+  ctx.effect(() => ctx.uiConversation.events.register(terminalDisplayDefinition), 'gemini-team-terminal-display: node')
   ctx.effect(
-    () => ctx.uiConversation.events.register(commanderReportDefinition),
-    'arch-team-commander-report: node',
+    () => ctx.uiConversation.events.register(castorReportDefinition),
+    'castor-report: node',
   )
   ctx.effect(() => ctx.sidebarRightTabs.register({
     id: TAB_ID,
@@ -328,7 +328,7 @@ export function apply(raw: Context): void {
       title: () => 'Agent 网络',
       description: () => '在聊天右侧观察团队 Agent、上下文和运行状态。',
     }],
-  }), 'arch-team-agent-network: tab type')
+  }), 'gemini-team-agent-network: tab type')
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
     { name: 'sidebar.right.pane.tab', key: TAB_ID },
     (props: TabProps) => (
@@ -336,25 +336,25 @@ export function apply(raw: Context): void {
         <AgentNetworkPanel ctx={ctx} sessionId={props.sessionId} compact />
       </div>
     ),
-  )), 'arch-team-agent-network: tab body')
+  )), 'gemini-team-agent-network: tab body')
   ctx.effect(() => ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register(
-    { name: 'conversation.session.header.actions', id: 'arch-team-session-status', order: 15 },
+    { name: 'conversation.session.header.actions', id: 'gemini-team-session-status', order: 15 },
     (props: SessionHeaderActionProps) => <SessionStatusAction sessionId={props.sessionId} />,
-  )), 'arch-team-agent-network: session header status')
+  )), 'gemini-team-agent-network: session header status')
   ctx.effect(() => ctx.slots.inject('conversation.input.right', () => ctx.slots.register(
-    { name: 'conversation.input.right', id: 'arch-team-actual-context', order: -10 },
+    { name: 'conversation.input.right', id: 'gemini-team-actual-context', order: -10 },
     (props: InputRightProps) => <ActualContextMeter useProjection={props.useProjection} />,
-  )), 'arch-team-agent-network: actual context')
+  )), 'gemini-team-agent-network: actual context')
   ctx.effect(() => ctx.slots.inject('conversation.input.right', () => ctx.slots.register(
-    { name: 'conversation.input.right', id: 'arch-team-recovery', order: 15 },
+    { name: 'conversation.input.right', id: 'gemini-team-recovery', order: 15 },
     (props: InputRightProps) => <TeamRecoveryAction sessionId={props.sessionId} />,
-  )), 'arch-team-agent-network: input recovery')
+  )), 'gemini-team-agent-network: input recovery')
   ctx.effect(() => ctx.slots.inject('conversation.chat.node', () => ctx.slots.register(
-    { name: 'conversation.chat.node', key: 'arch-team-display' },
+    { name: 'conversation.chat.node', key: 'gemini-team-display' },
     TerminalDisplayView,
-  )), 'arch-team-terminal-display: renderer')
+  )), 'gemini-team-terminal-display: renderer')
   ctx.effect(() => ctx.slots.inject('conversation.chat.node', () => ctx.slots.register(
-    { name: 'conversation.chat.node', key: 'arch-team-commander-report' },
-    CommanderReportView,
-  )), 'arch-team-commander-report: renderer')
+    { name: 'conversation.chat.node', key: 'castor-report' },
+    CastorReportView,
+  )), 'castor-report: renderer')
 }

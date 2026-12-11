@@ -9,8 +9,8 @@ import {
   Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 
-const STATE_ROUTE = 'api/dsh-arch-team/state'
-const RESET_ROUTE = 'api/dsh-arch-team/reset'
+const STATE_ROUTE = 'api/dsh-gemini-team/state'
+const RESET_ROUTE = 'api/dsh-gemini-team/reset'
 
 function recordOf(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -109,7 +109,7 @@ export function TeamRecoveryAction({ sessionId }: { sessionId?: string | undefin
         title="强制恢复团队"
         closeLabel="关闭"
         tone="warning"
-        description="这会停止当前团队中所有运行中的 Agent，取消等待中的提问，并清空团队账本。成员会话和历史记录会保留。"
+        description="这会停止 Pollux 和 Castor 的运行中任务，取消等待中的提问，并清空团队账本。会话和历史记录会保留。"
         footer={(
           <>
             <Button variant="outline" disabled={busy} onClick={close}>取消</Button>

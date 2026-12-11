@@ -1,4 +1,4 @@
-export const AGENT_NETWORK_STYLE_ID = 'dsh-arch-team/agent-network.css'
+export const AGENT_NETWORK_STYLE_ID = 'dsh-gemini-team/agent-network.css'
 
 export const agentNetworkStyles = String.raw`
 .atnet-assistant-display {
@@ -9,7 +9,7 @@ export const agentNetworkStyles = String.raw`
   color: var(--dsw-alias-label-primary);
   overflow-wrap: anywhere;
 }
-.atnet-commander-report {
+.atnet-castor-report {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
@@ -21,7 +21,7 @@ export const agentNetworkStyles = String.raw`
   color: var(--dsw-alias-label-primary);
   overflow-wrap: anywhere;
 }
-.atnet-commander-report-title {
+.atnet-castor-report-title {
   margin-bottom: 8px;
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { resolveCompactionTarget } from '../src/compaction/target.ts'
 
-describe('architect compaction target', () => {
+describe('pollux compaction target', () => {
   it('uses the current model selection over the previous request header', () => {
     expect(resolveCompactionTarget({
       summarizationProvider: '',

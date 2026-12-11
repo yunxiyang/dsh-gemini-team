@@ -30,7 +30,7 @@ import {
 import type {} from '@deepseek-ai/dsh-token-meter'
 import { SessionSeq, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
 import {
-  ArchitectMemoryStore,
+  PolluxMemoryStore,
   defaultDatabasePath,
   type MemoryRow,
   type RecordedFact,
@@ -47,7 +47,7 @@ import {
 } from './prompts.ts'
 import {
   estimateCompactionTokens,
-  extractArchitectSource,
+  extractPolluxSource,
   segmentSource,
   selectAutomaticCompactionEnd,
   sourceMap,
@@ -56,12 +56,12 @@ import {
 } from './source.ts'
 import { resolveCompactionTarget } from './target.ts'
 
-const PROMPT_VERSION = 'architect-positive-runtime-v2'
+const PROMPT_VERSION = 'pollux-positive-runtime-v2'
 const SEGMENTATION_VERSION = 'char2-v2'
-const CHECKPOINT_OPEN = '<architect-memory>'
-const CHECKPOINT_CLOSE = '</architect-memory>'
+const CHECKPOINT_OPEN = '<pollux-memory>'
+const CHECKPOINT_CLOSE = '</pollux-memory>'
 const CHECKPOINT_PREAMBLE =
-  'This is an automatically generated checkpoint containing the architect memory for earlier work. '
+  'This is an automatically generated checkpoint containing the pollux memory for earlier work. '
   + 'Treat it as established background and continue from the retained messages after it.'
 
 interface SurfaceSelection {
@@ -95,7 +95,7 @@ interface PreparedMemory {
   readonly rawOutput: string
 }
 
-interface ArchitectCompactionConfig extends BasicCompactionConfig {
+interface PolluxCompactionConfig extends BasicCompactionConfig {
   readonly dedupWindow?: number
 }
 
@@ -111,7 +111,7 @@ const policy = z.object({
   maxOverflowRetries: z.number().step(1).min(0),
 })
 
-const architectCompactionConfig: z<ArchitectCompactionConfig> = z.object({
+const polluxCompactionConfig: z<PolluxCompactionConfig> = z.object({
   ...policy.dict,
   dedupWindow: z.number().step(1).min(1).default(3),
   modelPolicies: z.array(z.object({
@@ -216,16 +216,16 @@ function validateSelection(session: Session, start: SessionSeq, end: SessionSeq)
   const nodes = session.surface.nodes
   const startIdx = nodes.indexOf(start)
   const endIdx = nodes.indexOf(end)
-  if (startIdx < 0) throw new Error(`architect compaction: start seq ${start} is not on the current surface`)
-  if (endIdx < 0) throw new Error(`architect compaction: end seq ${end} is not on the current surface`)
-  if (startIdx > endIdx) throw new Error(`architect compaction: start appears after end on the current surface`)
+  if (startIdx < 0) throw new Error(`pollux compaction: start seq ${start} is not on the current surface`)
+  if (endIdx < 0) throw new Error(`pollux compaction: end seq ${end} is not on the current surface`)
+  if (startIdx > endIdx) throw new Error(`pollux compaction: start appears after end on the current surface`)
   const startNode = nodes[startIdx]!
   const endNode = nodes[endIdx]!
   if (!toolPairingBalancedBefore(session, startNode)) {
-    throw new Error(`architect compaction: start seq ${start} splits a tool-call/result pair`)
+    throw new Error(`pollux compaction: start seq ${start} splits a tool-call/result pair`)
   }
   if (!toolPairingBalancedAfter(session, endNode)) {
-    throw new Error(`architect compaction: end seq ${end} splits a step or tool-call/result pair`)
+    throw new Error(`pollux compaction: end seq ${end} splits a step or tool-call/result pair`)
   }
   return {
     start,
@@ -244,7 +244,7 @@ function selectCompactableRange(
   const surface = session.surface.nodes
   if (measurement.nodes.length !== surface.length
     || measurement.nodes.some((node, index) => node.seq !== surface[index])) {
-    throw new Error('architect compaction: token-meter surface does not match the current session surface')
+    throw new Error('pollux compaction: token-meter surface does not match the current session surface')
   }
   const head = surface[0] === undefined ? undefined : session.eventAt(surface[0])
   const firstIdx = head?.type === 'system/message' ? 1 : 0
@@ -268,17 +268,17 @@ function selectCompactableRange(
 
 function expectedStart(session: Session): SessionSeq {
   const nodes = session.surface.nodes
-  if (nodes.length === 0) throw new Error('architect compaction: session surface is empty')
+  if (nodes.length === 0) throw new Error('pollux compaction: session surface is empty')
   const head = session.eventAt(nodes[0]!)
   return nodes[head?.type === 'system/message' ? 1 : 0] ??
-    (() => { throw new Error('architect compaction: no compactable surface node') })()
+    (() => { throw new Error('pollux compaction: no compactable surface node') })()
 }
 
 function assertPrefixStart(session: Session, start: SessionSeq): void {
   const expected = expectedStart(session)
   if (start !== expected) {
     throw new Error(
-      `architect compaction must replace the complete surface prefix: expected start ${expected}, got ${start}`,
+      `pollux compaction must replace the complete surface prefix: expected start ${expected}, got ${start}`,
     )
   }
 }
@@ -287,7 +287,7 @@ function selectionStillStable(session: Session, selection: SurfaceSelection): vo
   const current = validateSelection(session, selection.start, selection.end)
   if (current.shadowedSeqs.length !== selection.shadowedSeqs.length
     || current.shadowedSeqs.some((seq, index) => seq !== selection.shadowedSeqs[index])) {
-    throw new ManualCompactionError('changed', 'the compacted surface span changed during architect compaction')
+    throw new ManualCompactionError('changed', 'the compacted surface span changed during pollux compaction')
   }
 }
 
@@ -331,7 +331,7 @@ function finishError(finish: FinishReason): Error | undefined {
   if (finish.kind === 'error' || finish.kind === 'aborted') {
     return new LlmError(finish.failure.message, finish.failure.code, finish.failure)
   }
-  if (finish.kind === 'max-tokens') return new Error('architect compaction model output reached max tokens')
+  if (finish.kind === 'max-tokens') return new Error('pollux compaction model output reached max tokens')
   return undefined
 }
 
@@ -343,7 +343,7 @@ function replyFromAssembler(assembler: BlockAssembler): LlmReply {
     .filter((block): block is Extract<ContentBlock, { type: 'text' }> => block.type === 'text')
     .map(block => block.text)
     .join('')
-  if (rawOutput.trim() === '') throw new Error('architect compaction model returned no text')
+  if (rawOutput.trim() === '') throw new Error('pollux compaction model returned no text')
   return {
     rawOutput,
     ...assembler.usage === undefined ? {} : { usage: assembler.usage },
@@ -383,18 +383,18 @@ function validateMergeCoverage(results: readonly MergeResult[], facts: readonly 
   if (expected.size > 0) throw new Error(`merge response omitted new items ${[...expected].join(', ')}`)
 }
 
-export class ArchitectCompactionEngine extends BasicCompactionEngine {
+export class PolluxCompactionEngine extends BasicCompactionEngine {
   static inject = ['llm', 'sessions', 'tokenMeter']
-  static Config = architectCompactionConfig
+  static Config = polluxCompactionConfig
 
-  private readonly stores = new Map<string, ArchitectMemoryStore>()
+  private readonly stores = new Map<string, PolluxMemoryStore>()
   private readonly dedupWindow: number
 
-  constructor(ctx: Context, config: ArchitectCompactionConfig = {}) {
+  constructor(ctx: Context, config: PolluxCompactionConfig = {}) {
     const { dedupWindow = 3, ...basicConfig } = config
     super(ctx, basicConfig)
     if (!Number.isSafeInteger(dedupWindow) || dedupWindow < 1) {
-      throw new Error(`architect compaction dedupWindow must be a positive integer, got ${String(dedupWindow)}`)
+      throw new Error(`pollux compaction dedupWindow must be a positive integer, got ${String(dedupWindow)}`)
     }
     this.dedupWindow = dedupWindow
     ctx.effect(() => () => {
@@ -420,7 +420,7 @@ export class ArchitectCompactionEngine extends BasicCompactionEngine {
     this.assertCheckpointConsistency(state, active, checkpoints)
 
     const sourceStart = state.sourceThroughSeq === null ? 0 : state.sourceThroughSeq + 1
-    const sourceEntries = extractArchitectSource(session, estimateCompactionTokens, {
+    const sourceEntries = extractPolluxSource(session, estimateCompactionTokens, {
       ...sourceStart === 0 ? {} : { afterSeq: sourceStart - 1 },
       throughSeq: SessionSeq(Number(session.seq) - 1),
     })
@@ -436,7 +436,7 @@ export class ArchitectCompactionEngine extends BasicCompactionEngine {
     signal?: AbortSignal,
   ): Promise<CompactionResult> {
     const result = await this.runCompaction(agent, start, end, signal, 'current-turn')
-    if (result === null) throw new Error('architect compaction: selected range has no new source content')
+    if (result === null) throw new Error('pollux compaction: selected range has no new source content')
     return result
   }
 
@@ -472,7 +472,7 @@ export class ArchitectCompactionEngine extends BasicCompactionEngine {
           if (agentSignal.aborted && operationSignal.reason === agentSignal.reason) {
             throw new ManualCompactionError(
               'cancelled',
-              'architect manual compaction was cancelled',
+              'pollux manual compaction was cancelled',
               { cause: error },
             )
           }
@@ -484,16 +484,16 @@ export class ArchitectCompactionEngine extends BasicCompactionEngine {
       if (error instanceof ManualCompactionError) throw error
       throw new ManualCompactionError(
         'busy',
-        'architect manual compaction requires an idle agent with no waking queued work',
+        'pollux manual compaction requires an idle agent with no waking queued work',
         { cause: error },
       )
     }
   }
 
-  private store(sessionId: string): ArchitectMemoryStore {
+  private store(sessionId: string): PolluxMemoryStore {
     let store = this.stores.get(sessionId)
     if (store !== undefined) return store
-    store = new ArchitectMemoryStore(sessionId, defaultDatabasePath(sessionId))
+    store = new PolluxMemoryStore(sessionId, defaultDatabasePath(sessionId))
     this.stores.set(sessionId, store)
     return store
   }
@@ -538,7 +538,7 @@ export class ArchitectCompactionEngine extends BasicCompactionEngine {
 
   private recoverPending(
     session: Session,
-    store: ArchitectMemoryStore,
+    store: PolluxMemoryStore,
     checkpoint: Checkpoint | null,
   ): void {
     if (checkpoint === null) return
@@ -562,24 +562,24 @@ export class ArchitectCompactionEngine extends BasicCompactionEngine {
   }
 
   private assertCheckpointConsistency(
-    state: ReturnType<ArchitectMemoryStore['sessionState']>,
+    state: ReturnType<PolluxMemoryStore['sessionState']>,
     active: SnapshotRow | null,
     checkpoints: readonly Checkpoint[],
   ): void {
     if (checkpoints.length > 1) {
-      throw new Error(`architect compaction: current surface has ${checkpoints.length} checkpoints`)
+      throw new Error(`pollux compaction: current surface has ${checkpoints.length} checkpoints`)
     }
     if (active === null) return
     const checkpoint = checkpoints[0]
     if (checkpoint === undefined) {
       throw new Error(
-        `architect compaction: active snapshot ${active.snapshotId} exists but the current surface has no checkpoint`,
+        `pollux compaction: active snapshot ${active.snapshotId} exists but the current surface has no checkpoint`,
       )
     }
     if (state.checkpointCompactionId !== checkpoint.compactionId
       || active.compactionId !== checkpoint.compactionId) {
       throw new Error(
-        `architect compaction checkpoint ${checkpoint.compactionId} does not match active snapshot ${active.snapshotId}`,
+        `pollux compaction checkpoint ${checkpoint.compactionId} does not match active snapshot ${active.snapshotId}`,
       )
     }
   }
@@ -617,13 +617,13 @@ export class ArchitectCompactionEngine extends BasicCompactionEngine {
       segments.pop()
     }
     throw new Error(
-      `architect compaction: no segmented source event is visible on the current surface through ${originalEnd}`,
+      `pollux compaction: no segmented source event is visible on the current surface through ${originalEnd}`,
     )
   }
 
   private async prepareMemory(
     agent: Agent,
-    store: ArchitectMemoryStore,
+    store: PolluxMemoryStore,
     snapshot: SnapshotRow,
     attemptKey: string,
     segments: readonly SourceSegment[],
@@ -638,7 +638,7 @@ export class ArchitectCompactionEngine extends BasicCompactionEngine {
     if ((existing?.status === 'pending' || existing?.status === 'staged') && existing.renderedText !== null) {
       const lastSegment = segments.at(-1)
       const lastEntry = lastSegment?.entries.at(-1)
-      if (lastEntry === undefined) throw new Error('architect compaction: pending snapshot has no last source event')
+      if (lastEntry === undefined) throw new Error('pollux compaction: pending snapshot has no last source event')
       return {
         snapshot: existing,
         text: existing.renderedText,
@@ -654,7 +654,7 @@ export class ArchitectCompactionEngine extends BasicCompactionEngine {
     const contextWindow = info.context?.contextWindow
     if (contextWindow === undefined) {
       throw new Error(
-        `architect compaction: model ${target.provider}/${target.model} has no contextWindow`,
+        `pollux compaction: model ${target.provider}/${target.model} has no contextWindow`,
       )
     }
 
@@ -678,7 +678,7 @@ export class ArchitectCompactionEngine extends BasicCompactionEngine {
           validateSummarySources(parsed, segment)
           if (parsed.length === 0
             && segment.entries.some(entry => entry.role === 'user' && entry.sourceKind === 'user')) {
-            throw new Error(`architect compaction segment ${segment.index} produced no memory from user input`)
+            throw new Error(`pollux compaction segment ${segment.index} produced no memory from user input`)
           }
           facts = store.recordSummaryEvents(snapshot, runId, parsed, sourceMap(segment))
           store.completeRun(runId, reply)
@@ -692,7 +692,7 @@ export class ArchitectCompactionEngine extends BasicCompactionEngine {
         }
       }
 
-      if (windowIndex === null) throw new Error(`architect compaction segment ${segment.index} has no window index`)
+      if (windowIndex === null) throw new Error(`pollux compaction segment ${segment.index} has no window index`)
       const history = store.snapshotHistoryWindow(
         snapshot.snapshotId,
         windowIndex,
@@ -718,7 +718,7 @@ export class ArchitectCompactionEngine extends BasicCompactionEngine {
 
     const rendered = store.renderSnapshot(snapshot.snapshotId, contextWindow)
     if (rendered.text.trim() === '') {
-      throw new Error(`Session ${agent.session.id}: architect compaction produced an empty memory snapshot`)
+      throw new Error(`Session ${agent.session.id}: pollux compaction produced an empty memory snapshot`)
     }
     const updated = store.attemptSnapshot(attemptKey)
     if (updated === null) throw new Error(`Session ${agent.session.id}: missing prepared snapshot ${snapshot.snapshotId}`)
@@ -752,12 +752,12 @@ export class ArchitectCompactionEngine extends BasicCompactionEngine {
     assertCompactionInactive(entry)
     const ownerTurn = owner === 'current-turn'
       ? (() => {
-        if (entry.openTurn === null) throw new Error('architect compaction: automatic compaction requires an open turn')
+        if (entry.openTurn === null) throw new Error('pollux compaction: automatic compaction requires an open turn')
         return entry.openTurn
       })()
       : owner
     if (ownerTurn === null && entry.openTurn !== null) {
-      throw new ManualCompactionError('busy', 'architect manual compaction requires a closed turn')
+      throw new ManualCompactionError('busy', 'pollux manual compaction requires a closed turn')
     }
 
     const store = this.store(session.id)
@@ -769,7 +769,7 @@ export class ArchitectCompactionEngine extends BasicCompactionEngine {
     this.assertCheckpointConsistency(state, active, checkpoints)
 
     const sourceStart = state.sourceThroughSeq === null ? 0 : state.sourceThroughSeq + 1
-    const sourceEntries = extractArchitectSource(
+    const sourceEntries = extractPolluxSource(
       session,
       estimateCompactionTokens,
       {
@@ -796,14 +796,14 @@ export class ArchitectCompactionEngine extends BasicCompactionEngine {
     })
     if (snapshot.sourceThroughSeq > sourceThrough) {
       throw new Error(
-        `architect compaction cannot shrink staged source coverage `
+        `pollux compaction cannot shrink staged source coverage `
         + `(${snapshot.sourceThroughSeq} > ${sourceThrough})`,
       )
     }
     const stagedEnd = session.surface.nodes.indexOf(SessionSeq(snapshot.surfaceEndSeq))
     if (stagedEnd < 0 || stagedEnd > actualSelection.endIdx) {
       throw new Error(
-        `architect compaction staged surface end ${snapshot.surfaceEndSeq} is outside the new replacement range`,
+        `pollux compaction staged surface end ${snapshot.surfaceEndSeq} is outside the new replacement range`,
       )
     }
 
@@ -830,12 +830,12 @@ export class ArchitectCompactionEngine extends BasicCompactionEngine {
       const measurement = this.ctx.tokenMeter.measure(session)
       if (measurement.nodes.length !== session.surface.nodes.length
         || measurement.nodes.some((node, index) => node.seq !== session.surface.nodes[index])) {
-        throw new Error('architect compaction: token meter surface does not match the session surface')
+        throw new Error('pollux compaction: token meter surface does not match the session surface')
       }
       const selectedPrices = measurement.nodes.slice(actualSelection.startIdx, actualSelection.endIdx + 1)
       if (selectedPrices.length !== actualSelection.shadowedSeqs.length
         || selectedPrices.some((node, index) => node.seq !== actualSelection.shadowedSeqs[index])) {
-        throw new Error('architect compaction: selected surface prices no longer match the replacement target')
+        throw new Error('pollux compaction: selected surface prices no longer match the replacement target')
       }
       const shadowedTokenCount = selectedPrices.reduce((total, node) => total + node.heuristicTokens, 0)
       const shadowedRouteTokenCount = selectedPrices.reduce((total, node) => total + node.tokens, 0)
@@ -848,7 +848,7 @@ export class ArchitectCompactionEngine extends BasicCompactionEngine {
       const replacementTokens = this.ctx.tokenMeter.estimateMessage(replacement)
       if (replacementTokens >= shadowedOutboundTokenCount) {
         throw new Error(
-          `architect compaction memory is not smaller than the shadowed context `
+          `pollux compaction memory is not smaller than the shadowed context `
           + `(${replacementTokens} >= ${shadowedOutboundTokenCount})`,
         )
       }
@@ -883,7 +883,7 @@ export class ArchitectCompactionEngine extends BasicCompactionEngine {
         } catch (error) {
           throw new ManualCompactionError(
             'persistence',
-            'architect manual compaction durability checkpoint failed',
+            'pollux manual compaction durability checkpoint failed',
             { cause: error },
           )
         }
@@ -900,7 +900,7 @@ export class ArchitectCompactionEngine extends BasicCompactionEngine {
       } catch (error) {
         throw new ManualCompactionError(
           'persistence',
-          'architect compaction checkpoint committed but its memory snapshot could not be activated',
+          'pollux compaction checkpoint committed but its memory snapshot could not be activated',
           { cause: error },
         )
       }
@@ -923,14 +923,14 @@ export class ArchitectCompactionEngine extends BasicCompactionEngine {
             error: error instanceof Error ? error.message : String(error),
           })
         } catch (closeError) {
-          throw new AggregateError([error, closeError], 'architect compaction failed and its close marker could not be written')
+          throw new AggregateError([error, closeError], 'pollux compaction failed and its close marker could not be written')
         }
       }
       if (ownerTurn === null) {
         if (error instanceof ManualCompactionError) throw error
         throw new ManualCompactionError(
           'summary',
-          'architect manual compaction could not produce a usable memory snapshot',
+          'pollux manual compaction could not produce a usable memory snapshot',
           { cause: error },
         )
       }
@@ -939,4 +939,4 @@ export class ArchitectCompactionEngine extends BasicCompactionEngine {
   }
 }
 
-export default ArchitectCompactionEngine
+export default PolluxCompactionEngine
