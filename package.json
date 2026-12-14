@@ -2,8 +2,9 @@
   "name": "dsh-gemini-team",
   "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
-  "description": "Pollux team for DeepSeek Harness.",
+  "description": "Pollux and Castor dual-agent team for DeepSeek Harness.",
   "main": "./lib/index.js",
   "types": "./lib/index.d.ts",
   "exports": {

@@ -1,36 +1,59 @@
-# dsh-arch-team
+# dsh-gemini-team
 
-在 DSH 的普通会话中选择「架构师」后，首条用户消息初始化六个固定成员。架构师用持久化的自然语言任务清单记录当前和后续任务，并和指挥官双向交接；指挥官向专业成员分派工作并等待明确交付。成员可以在原工具调用中等待指挥官回答。
+DeepSeek Harness 的双 Agent 团队插件。用户只与根 Agent **Pollux** 对话；**Castor** 是唯一的执行 Agent，负责调查、修改、测试和运行。
 
-## 本地开发
+## 结构
 
-插件状态使用 DSH 提供的 `storage-domain` 独立保存。每个参与 Session 对应 `arch_team` 领域中的一条 `sessions` 记录，写入由领域后端确认后才完成。插件不需要修改 DSH 宿主源码，也不依赖宿主的 Session 扩展事件写入接口。
+```text
+用户
+└── Pollux（根 Session）
+    └── Castor（continuable subagent Session）
+```
 
-本地开发和测试仍使用同级 `deepseek-harness` 源码提供类型、测试夹具和构建依赖。Desktop profile 由宿主提供 `storage-domain` 及其后端，插件只打开自己的领域并管理句柄生命周期。
+- **Pollux**：面向用户，维护自然语言任务清单，判断是否直接回答或把工作交给 Castor。Pollux 的工具集只包含团队、任务清单和终止交互所需的工具。
+- **Castor**：拥有完整执行工具集，包括工作区读写、命令、测试、Skill、Job、Schedule 和 Web Fetch，并通过报告工具向 Pollux 交付中间结果与最终结果。
+- **团队账本**：记录 Pollux 与 Castor 之间的 `work`、`question` 和用户通道交互。Supervisor 定期检查未结清交互、恢复离线 Agent，并处理运行时或账本异常。
+- **终止意图**：Pollux 每次结束 turn 都必须调用一个终止工具；缺失时通过 `agent/turn-stopping` 发起结构化恢复，避免 loop 静默结束。
+- **等待用户**：`waiting_user` 结束当前 turn；等待期间 Castor 的消息会保留，收到真实用户输入后再恢复 Pollux。
+- **上下文压缩**：Pollux 使用独立的两阶段压缩流程。先把 session log 按 48K～80K 分段并提炼候选记忆，再逐条与最近窗口内的历史记忆合并；记忆保存在 session 对应的 SQLite 中，`/compact` 和缓存前缀变化守卫共用这一流程。
 
-在插件目录安装依赖并运行检查。
+完整设计见 [docs/design.md](docs/design.md)，概念说明见 [docs/cognition.md](docs/cognition.md)。
+
+## 右侧栏与状态
+
+插件在 DSH 中提供以下客户端界面：
+
+- **双子网络**：显示 Pollux、Castor 的父子关系、运行状态、上下文占用和 Castor 模型选择。
+- **会话状态**：在会话标题栏查看团队状态，并执行团队状态操作。
+- **实际上下文**：在输入框右侧显示最近一次请求的实际输入估算和上下文窗口占比。
+- **恢复入口**：在输入框右侧提供团队停止/恢复操作。
+- **Castor 报告**：将中间报告、最终结果和失败报告渲染为对话节点。
+
+## 要求
+
+- Node.js `>= 24.9.0`
+- pnpm `11.23.0`
+- DSH `>= 0.3.0-rc.1 < 0.4.0`
+
+## 开发
+
+安装依赖并运行完整检查和构建：
 
 ```sh
 pnpm install
-pnpm check
+pnpm test
+pnpm typecheck
+pnpm build
 ```
 
-使用宿主源码的 `pnpm dsh` 启动 Web profile。新建开发 profile 时先从 `web` 模板初始化，再加入插件包。启动命令会打印浏览器登录地址。
+`pnpm check` 会依次运行类型检查和构建。构建产物位于 `lib/`，插件的 `package.json` 直接引用这些产物。
 
-```sh
-pnpm dsh --profile arch-team-web --from-default-profile web --dump-config
-pnpm dsh plugin --profile arch-team-web add ../dsh-arch-team
-pnpm dsh --profile arch-team-web --host 127.0.0.1 --port 0 --no-open
-```
+插件状态通过 DSH 的 `storage-domain` 保存，领域名为 `gemini_team`。Pollux 压缩记忆使用独立的 SQLite 文件，按 Session ID 存放在 DSH storage 目录中。
 
-## 角色工具
+## 仓库范围
 
-探索者可编辑 Markdown、MDX、reStructuredText、AsciiDoc 和文本文件。检索员只使用 `web_fetch` 读取明确 URL，并围绕问题完成证据筛选、来源比较、冲突处理和资料分析。执行者可编辑源码及单元测试。审查官的写入范围采用功能测试目录或文件命名，例如 `tests/functional/` 和 `example.e2e.ts`。执行者、审查官使用 `run_checks` 在宿主只读沙箱中执行检查。操作员可读取和检索工作区，并使用 shell 操作运行环境；它不提供 `write`、`edit` 或 `run_checks`。
+本仓库只用于维护和分发插件源码，不发布到 npm。
 
-所有 `arch-team-*` 角色 preset 都挂载与标准 preset 一致的上下文压缩组：`compaction-basic`、`command-compact` 和 `tool-result-pruner`。模型路由仍继承架构师当前选择，不在角色 preset 中重复配置。
+## 许可证
 
-## 右侧栏 Agent 网络
-
-插件同时提供一个可选的右侧栏 “Agent 网络” 页面。它读取当前 Session 的 Agent 家族和上下文投影，展示角色节点、父子关系、运行状态与上下文占用。实现位于 `src/client/`，与团队交互和账本逻辑分开。
-
-当前核心团队由架构师、指挥官、探索者、检索员、执行者、审查官和操作员组成。
+项目使用 Apache License 2.0。右侧「双子网络」的部分实现派生自 `dsh-context`，第三方说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

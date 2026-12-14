@@ -1,195 +1,51 @@
-# dsh-arch-team
+# dsh-gemini-team
 
-## 定位
+`dsh-gemini-team` 是运行在 DeepSeek Harness 上的双子 Agent 团队插件。用户只面对 Pollux；Castor 是 Pollux 的唯一执行 Agent。
 
-dsh-arch-team 是一个运行在 DeepSeek Harness 上的固定团队插件。
-
-用户在普通会话里只面对架构师。团队内部的指挥官、探索者、检索员、执行者、审查官和操作员对用户是黑盒。
-
-## 团队
+## 角色
 
 ```text
-架构师
-└── 指挥官
-    ├── 探索者
-    ├── 检索员
-    ├── 执行者
-    ├── 审查官
-    └── 操作员
+用户
+└── Pollux
+    └── Castor
 ```
 
-固定职责：
+- **Pollux**：理解用户意图、判断授权、维护任务清单，并决定直接回答还是交给 Castor。Pollux 不直接执行工作区操作。
+- **Castor**：使用完整工具集完成调查、修改、测试和运行。Castor 不向其他 Agent 转派工作，只向 Pollux 报告结果或请求决策。
 
-- 架构师：面对用户，决定何时直接回答、何时交给团队、何时结束团队任务。
-- 指挥官：组织、分派和汇合团队工作。
-- 探索者：文档交付。
-- 检索员：基于给定 URL 的网页资料分析交付。
-- 执行者：代码与单元测试交付。
-- 审查官：功能测试与审查交付。
-- 操作员：部署、服务生命周期、运行环境检查和实际机器操作。
+## 交互
 
-专业成员之间不直接传工作。跨类型衔接先回到指挥官，由指挥官重新组织。
+Pollux 与 Castor 之间只有三种交互：
 
-## 四类交互
+- `work`：Pollux 发起工作，Castor 通过最终报告结清。
+- `question`：一方提问，另一方回答。
+- `user`：用户与 Pollux 的对话。
 
-1. 架构师 → 指挥官：`start_work`、`supplement_work`、`ask_commander`、`reply_commander`
-2. 指挥官 → 架构师：
-   - `team_handoff(kind=ask | reply)`
-   - `report_msg`
-   - `report_close(kind=result | failure)`
-3. 指挥官 → 专业成员：`delegate`
-4. 专业成员 → 指挥官：
-   - `ask_commander`
-   - `report_msg`
-   - `report_close`
+Castor 的 `report_pollux_msg` 用于可重复的中间报告，不改变账本；`report_pollux_result` 和 `report_pollux_failure` 用于结清当前 `work`。
 
-指挥官可以用 `member_stop(target, reason)` 打断一个直属成员。它不创建新的业务交互，只取消该成员当前执行并结清 commander↔member 的 `task/question`。
+Pollux 每次结束 turn 都必须调用一个终止工具，明确结束目的。若 Pollux 忘记调用，插件通过结束时的检查恢复终止意图，并执行程序侧动作。
 
-架构师在当前 work 存在时可以用 `team_handoff(kind=supplement)` 追加要求；它只发送补充消息，不建立新的 work，也不改变活动任务。
+## 等待用户
 
-新的 work 只要求当前没有开放的 work；`activeTask=true` 表示团队会话仍活动，不阻止开始下一项 work。指挥官向成员分派前，目标成员必须没有开放 task，也没有等待中的 question。
+`waiting_user` 表示 Pollux 正在等待真实用户回复。等待期间：
 
-`delegate` 的交付类型与成员固定对应：document 给探索者，research 给检索员，code 给执行者，review 给审查官，operations 给操作员。混合交付拆成多次分派。成员收到与职责不符的任务时，用 `report_close(kind=failure)` 退回并说明正确承接角色；指挥官据此重新路由。
+- Pollux 当前 turn 结束。
+- Castor 的消息继续进入会话，但不会触发新的 Pollux turn。
+- 真实用户消息到达后，插件恢复 Pollux，并把保留的 Castor 消息作为独立来源注入。
 
-架构师需要用户回答时，用 `waiting_user` 登记等待；下一次架构师 loop 启动时插件自动清除这个标记。
+## 监督
 
-成员中途提问是同步工具调用。`ask_commander` 等待指挥官 `member_reply`，随后原调用继续。
+Supervisor 只处理账本中仍然成立的未结清交互。它不判断业务内容，只负责：
 
-成员可以多次发送中间回报：
+- 在 Pollux 或 Castor 空闲时提醒对应角色继续处理未结清交互。
+- 恢复离线团队会话。
+- 在账本损坏、运行时恢复失败或连续提醒没有进展时停止团队，并把明确原因交回 Pollux。
 
-- `report_msg`：传输一条独立的部分回报，指挥官收到后按自己的 Agent loop 处理；不结束任务，不改变账本，插件不合并这些消息。
+## 记忆
 
-成员结束一片工作时只收口一次：
+Pollux 使用独立的两阶段压缩：
 
-- `report_close(kind=result)`
-- `report_close(kind=failure)`
+1. 将 session log 按 48K～80K 分成片段并提炼候选记忆。
+2. 将每条候选记忆与最近 `dedupWindow` 个窗口内的历史记忆逐条比较，执行新增、合并或替换。
 
-失败和阻塞是正常事实，不伪装成成功。
-`report_close.content` 承载最终结论或收口信息，不要求重复之前的 `report_msg`。
-
-指挥官对架构师也使用同一组报告语义：`report_msg` 可多次发送中间结果，不改变 `work`；`report_close` 每次 `work` 只调用一次，结清 architect↔commander 的 `work`。`report_close` 前必须确认所有 commander↔member `task` 已结清。
-
-跨 Session 的团队交付以工具参数 `content` 为准。普通 assistant 文本属于当前 Session 的过程输出。
-
-## 账本
-
-团队账本按以下维度分格：
-
-```text
-balance[节点][对端][channel]
-```
-
-当前通道：
-
-- `work`：架构师与指挥官的工作交接
-- `question`：提问与答复
-- `task`：指挥官与专业成员的委派和交付
-- `user`：用户与架构师
-
-方向含义：
-
-- `+1`：已经收到，待处理或待回复
-- `-1`：已经发出，等待对端回应
-- `0`：账平
-
-一次有效交互同时形成两边：
-
-```text
-A → B
-
-A 对 B：-1
-B 对 A：+1
-```
-
-反向交互成功后，两边同时归零。
-
-账本守恒关系：
-
-```text
-balance[A][B][channel] + balance[B][A][channel] = 0
-```
-
-全节点总和恒为 0。
-
-总账为 0 只表示账本完整，不表示没有未完成交互。
-
-团队通道 `work`、`question`、`task` 的每个分格最多一笔开放交互，余额只能是 `-1`、`0`、`1`。Supervisor 巡检前同时检查守恒和这个分格基数限制。
-
-## 工作生命周期
-
-架构师侧维护：
-
-```text
-activeTask
-taskList
-```
-
-`activeTask` 只表示当前团队工作是否仍处于活动期。`taskList` 是架构师维护的自然语言状态板，只保存尚未完成或放弃的任务，每项写 `title`、`note`、`active`。
-
-架构师还可以登记 `waitingUser`，表示当前在等待用户输入。
-
-两种结束方式：
-
-- `team_finish`：任务正常完成，要求团队通道已经结清。
-- `team_stop`：用户要求中途终止，结束当前一代团队交互。
-
-`team_finish` 和 `team_stop` 都会清除 `waitingUser`。
-
-`team_stop` 会停止团队 Agent、结清 `work/question/task`，并保留 `user` 通道。
-
-Session 被归档时，团队任务停止，Supervisor 不再巡检或恢复该团队。
-
-## Supervisor
-
-Supervisor 处理正常运行之外的停止：
-
-- LLM 收到交互后停止，却没有完成反向交互；
-- turn 被终止，欠账没有闭合。
-
-巡检前先校验整个团队账本。账本不守恒时：
-
-- 停止该团队；
-- 取消运行中的成员和架构师；
-- 清空等待中的同步提问；
-- 保留坏账快照；
-- 将账本所有 entries 的余额归零，保留账本记录；
-- 通知架构师；
-- 不重放旧任务。
-
-通知要求架构师基于当前 Session 中已经确认的进度说明已完成和未完成部分，并询问用户下一步。
-
-账本守恒时，只扫描活动团队：
-
-- running 节点不干预；
-- idle 且存在正数团队余额的节点被唤醒；
-- 指挥官按 `work/question/task` 的节点净余额判断，净余额为正才唤醒；
-- 只有负数余额的节点在等待对端，不唤醒；
-- `user` 通道不参与 Supervisor 唤醒；
-- 架构师 idle、`activeTask=true`、`waitingUser=false` 且整个团队账本所有 entries 为 0 时，注入收口提醒；
-- 欠账未清除时允许重复唤醒；
-- 同一节点针对当前账本 revision 连续成功提醒达到 20 次后判定异常并终止当前一代团队工作；账本 revision 变化时计数清零；
-- 专业成员通过宿主子代理运行时唤醒；宿主明确无法恢复成员时，停止当前一代团队工作，结清团队交互并通知架构师一次，不自动重试；
-- Supervisor 提醒说明它由插件注入，不是用户的输入；
-- Supervisor 提醒本身不产生团队交互，也不修改账本。
-
-## 恢复
-
-当前活跃团队中，Supervisor 可以：
-
-- 恢复冷架构师根 Session；
-- 重新确认固定团队成员；
-- 通过 subagent 树恢复并唤醒冷成员。
-
-已归档 Session 不会被恢复。
-
-插件重启后，只有活动且存在正数团队余额的团队才需要自动恢复。
-
-团队输入框提供用户强制恢复入口。它绕过 Agent loop，直接停止当前一代团队、清空全部账本，并把团队恢复到无工作状态；成员目录和 Session 历史保留。
-
-## 设计原则
-
-设计持续演进。文档描述当前理解，不是永久约束。
-
-正常消息不使用交互 ID、listener 或跨 Session 业务查询来路由。
-
-错误显式暴露，不通过自动补账、静默清零或虚构成功来掩盖问题。
+合并后的记忆写入 session 对应的 SQLite。上下文只保留当前有效的记忆快照；历史事件、合并来源和被替换的旧描述仍保存在数据库中，供后续追溯。
