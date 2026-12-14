@@ -14,7 +14,59 @@ import type { Role } from './roles.ts'
 
 export type { PolluxSnapshot }
 
-export const readyMessage = 'Castor 会话已就绪。接收 Pollux 的工作并直接执行。'
+export const readyMessage = 'Castor 会话初始化。当前没有分派工作；确认会话已就绪并保持空闲，等待 Pollux 后续 work。'
+
+const legacyReadyMessage = 'Castor 会话已就绪。接收 Pollux 的工作并直接执行。'
+const relayPrefix = 'Agent lead sent a message:'
+const initializationBodies = new Set([readyMessage, legacyReadyMessage])
+
+interface InitializationMessage {
+  readonly content: readonly {
+    readonly type: string
+    readonly text?: string | undefined
+  }[]
+  readonly source: {
+    readonly kind: string
+    readonly senderSessionId?: string | undefined
+  }
+}
+
+function initializationBody(message: InitializationMessage): string | undefined {
+  const text = message.content
+    .filter(block => block.type === 'text')
+    .map(block => block.text ?? '')
+    .join('')
+  const body = text.startsWith(relayPrefix)
+    ? text.slice(relayPrefix.length).trimStart()
+    : text
+  const normalized = body.trim()
+  return initializationBodies.has(normalized) ? normalized : undefined
+}
+
+export function isCastorInitializationMessage(
+  message: InitializationMessage,
+  rootId: SessionId,
+): boolean {
+  if (initializationBody(message) === undefined) return false
+  if (message.source.kind === 'user') return true
+  return message.source.kind === 'agent-message' && message.source.senderSessionId === rootId
+}
+
+export function castorInitializationMessageIdOf(
+  event: {
+    readonly type: string
+    readonly data: unknown
+  },
+  rootId: SessionId,
+): string | undefined {
+  if (event.type !== 'agent/inbox/spliced') return undefined
+  const data = event.data as {
+    readonly target?: string | undefined
+    readonly inserted?: readonly (InitializationMessage & { readonly id: string })[] | undefined
+  }
+  if (data.target !== 'next-turn') return undefined
+  return data.inserted?.find(message => isCastorInitializationMessage(message, rootId))?.id
+}
 
 export class TeamService {
   private readonly initializing = new Map<SessionId, Promise<void>>()
@@ -141,15 +193,16 @@ export class TeamService {
       throw new Error(`Session ${root.id}: incomplete Castor catalog and Session for ${childId}`)
     }
     let messageId: string
+    let bindingSaved = false
     if (matching) {
       using observation = await this.ctx.sessionQuery.observeSession(childId, { signal })
-      const initial = observation.events.find(event => event.type === 'agent/inbox/spliced'
-        && event.data.target === 'next-turn' && event.data.inserted.some(message =>
-          message.content.length === 1 && message.content[0]?.type === 'text' && message.content[0].text === readyMessage))
-      if (initial?.type !== 'agent/inbox/spliced' || initial.data.inserted.length !== 1) {
+      const found = observation.events
+        .map(event => castorInitializationMessageIdOf(event, root.id))
+        .find(id => id !== undefined)
+      if (found === undefined) {
         throw new Error(`Session ${childId}: missing Castor initialization input`)
       }
-      messageId = initial.data.inserted[0]!.id
+      messageId = found
     } else {
       this.starting.set(childId, { rootId: root.id, parentId: root.id })
       try {
@@ -165,9 +218,11 @@ export class TeamService {
           prompt: [{ type: 'text', text: readyMessage }],
           signal,
         })
+        messageId = activation.messageId
+        await this.saveCastor(root, { childId, messageId })
+        bindingSaved = true
         const result = await activation.result
         if (result.stopReason !== 'completed') throw new Error(`Session ${childId}: Castor initialization stopped: ${result.stopReason}`)
-        messageId = activation.messageId
       } finally {
         this.starting.delete(childId)
       }
@@ -175,7 +230,7 @@ export class TeamService {
     }
     const castor = { childId, messageId }
     await this.verifyCastor(root, castor, signal)
-    await this.saveCastor(root, castor)
+    if (!bindingSaved) await this.saveCastor(root, castor)
   }
 
   private async findCastor(root: Agent, childId: SessionId, signal: AbortSignal): Promise<boolean> {

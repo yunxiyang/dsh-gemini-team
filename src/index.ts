@@ -10,7 +10,7 @@ import { watchSubagentCompact } from './host/subagent-compact.ts'
 import { watchCastorModel } from './host/castor-model.ts'
 import { LedgerService } from './state/ledger.ts'
 import { StateStore } from './state/store.ts'
-import { TeamService, readyMessage } from './team.ts'
+import { TeamService, isCastorInitializationMessage } from './team.ts'
 import { installRole, roleForPreset } from './roles.ts'
 import { Interactions } from './interactions.ts'
 import { installTeamTools } from './tools.ts'
@@ -127,9 +127,9 @@ export async function apply(ctx: Context): Promise<void> {
     if (step === 1 && team.isInitializingCastor(agent.id)) {
       const inputs = messages.filter(message => String(message.source.kind) !== 'working-directory')
       const message = inputs[0]
-      const block = message?.content[0]
-      if (inputs.length === 1 && message?.source.kind === 'user' && message.content.length === 1
-        && block?.type === 'text' && block.text === readyMessage) {
+      const rootId = agent.session.header.parentSession
+      if (inputs.length === 1 && message !== undefined && rootId !== undefined
+        && isCastorInitializationMessage(message, rootId)) {
         return { kind: 'enter', messages: [] }
       }
     }
