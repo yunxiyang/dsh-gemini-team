@@ -145,7 +145,7 @@ export async function apply(ctx: Context): Promise<void> {
       ctx.logger.info(
         `gemini-team pre-step: Session ${agent.id}, declared=${String(declaredPreset(agent))}, `
         + `composed=${String(ctx.agentPresets.composedPreset(agent.ctx))}, role=${String(role)}, `
-        + `installed=${String(disposers.has(agent))}, tools=${ctx.tools.definitions(agent)
+        + `installed=${String(disposers.has(agent))}, tools=${ctx.tools.getAll(agent)
           .map(tool => tool.name)
           .filter(name => name.startsWith('team_') || name.startsWith('report_') || name.startsWith('ask_') || name.startsWith('reply_'))
           .join(',')}`,
@@ -154,9 +154,7 @@ export async function apply(ctx: Context): Promise<void> {
     if (role) assertConfigured(agent, role)
     if (role) {
       if (modelSelection === undefined) throw new Error(`Session ${agent.id}: role ${role} has no model selection`)
-      const resolved = await ctx.tools.resolve({ agent, modelSelection, signal })
-      const toolSetNames = [...resolved.view(agent).keys()]
-      resolved.dispose()
+      const toolSetNames = ctx.tools.getAll(agent).map(tool => tool.name)
       if (!toolSetNames.includes('team_status')) {
         throw new Error(`Session ${agent.id}: role ${role} is installed but the tool set is missing team_status`)
       }
