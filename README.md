@@ -17,6 +17,8 @@ DeepSeek Harness 的双 Agent 团队插件。用户只与根 Agent **Pollux** �
 - **等待用户**：`waiting_user` 结束当前 turn；等待期间 Castor 的消息会保留，收到真实用户输入后再恢复 Pollux。
 - **上下文压缩**：Pollux 使用独立的两阶段压缩流程。先把 session log 按 48K～80K 分段并提炼候选记忆，再逐条与最近窗口内的历史记忆合并；记忆保存在 session 对应的 SQLite 中，`/compact` 和缓存前缀变化守卫共用这一流程。
 
+> 特别说明：压缩耗时会比较长，可能超出 DSH 的硬上限。遇到中断后重新执行压缩即可；压缩按分片持久化，重新执行会从断点继续，不会重复压缩已经完成的内容。
+
 完整设计见 [docs/design.md](docs/design.md)，概念说明见 [docs/cognition.md](docs/cognition.md)。
 
 ## 右侧栏与状态
