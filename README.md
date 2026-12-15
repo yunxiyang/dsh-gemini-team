@@ -21,6 +21,13 @@ DeepSeek Harness 的双 Agent 团队插件。用户只与根 Agent **Pollux** �
 
 完整设计见 [docs/design.md](docs/design.md)，概念说明见 [docs/cognition.md](docs/cognition.md)。
 
+## 使用建议
+
+- Pollux 建议使用能力较强的模型，例如 GPT Astra。
+- Castor 建议优先使用速度很快的模型，例如官方 DeepSeek Flash。
+- Pollux 有缓存预检；发现变动时会提示，按自己的习惯选择即可，没有副作用。
+- 压缩的时间和成本都较高，fork 之前最好先压缩一次。
+
 ## 右侧栏与状态
 
 插件在 DSH 中提供以下客户端界面：
