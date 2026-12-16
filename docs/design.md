@@ -125,6 +125,7 @@ Pollux 压缩使用独立 SQLite 数据库；Castor 使用 DSH 标准压缩组�
 - 右侧栏「双子网络」：显示 Pollux/Castor 树、运行状态、上下文占用和 Castor 模型选择。
 - 会话标题栏状态：显示并操作团队状态。
 - 输入框右侧实际上下文：显示最近请求的实际输入估算。
+- 顶部「提示词」页签：仅在当前会话的 preset 为 Pollux 或 Castor 时出现，可在默认、当前和自动保存的本地草稿之间切换，并把草稿保存为当前角色的全局系统提示词覆盖值。Pollux 与 Castor 分别保存，所有双子会话共享；草稿也按角色在所有双子会话间共享。
 - 输入框右侧恢复入口：停止或恢复团队。
 - 对话节点：渲染 Pollux 的用户展示文本和 Castor 报告。
 
@@ -134,6 +135,7 @@ Castor 模型可以独立于 Pollux 选择；选择结果持久化为 Castor Ses
 
 DSH `storage-domain` 领域 `gemini_team` 保存：
 
+- 全局值：Pollux/Castor 的系统提示词覆盖值
 - `sessions`：Pollux/Castor 角色、根 Session、边界状态和 Castor 绑定
 - `ledgers`：按根 Session 保存的交互账本
 

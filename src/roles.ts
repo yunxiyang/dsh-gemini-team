@@ -1,7 +1,7 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
-import { teamRoles, type TeamRole } from './state/schema.ts'
+import { teamRoles, type RolePromptOverrides, type TeamRole } from './state/schema.ts'
 
 export type Role = TeamRole
 
@@ -61,13 +61,21 @@ export function roleForPreset(preset: string | null | undefined): Role | undefin
   return teamRoles.find(role => presetId(role) === preset)
 }
 
-export function installRole(agent: Agent, role: Role): () => void {
+export function roleInstructionFor(overrides: RolePromptOverrides | null | undefined, role: Role): string {
+  return overrides?.[role] ?? roleInstructions[role]
+}
+
+export function installRole(
+  agent: Agent,
+  role: Role,
+  instruction: string | (() => string) = roleInstructions[role],
+): () => void {
   const removeRestriction = role === 'pollux' ? agent.ctx.tools.restrict({ allow: [] }) : undefined
   const removePrompt = agent.ctx.systemPrompt.section({
     name: 'gemini-team-role',
     order: 9000,
     interpolate: false,
-    text: roleInstructions[role],
+    text: instruction,
   })
   return () => {
     removePrompt()

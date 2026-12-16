@@ -35,6 +35,7 @@ DeepSeek Harness 的双 Agent 团队插件。用户只与根 Agent **Pollux** �
 - **双子网络**：显示 Pollux、Castor 的父子关系、运行状态、上下文占用和 Castor 模型选择。
 - **会话状态**：在会话标题栏查看团队状态，并执行团队状态操作。
 - **实际上下文**：在输入框右侧显示最近一次请求的实际输入估算和上下文窗口占比。
+- **提示词**：在 Pollux/Castor 会话的顶部页签查看和编辑角色提示词；支持在默认、当前和自动保存的草稿之间切换，保存后对所有双子会话全局生效。
 - **恢复入口**：在输入框右侧提供团队停止/恢复操作。
 - **Castor 报告**：将中间报告、最终结果和失败报告渲染为对话节点。
 
@@ -57,7 +58,7 @@ pnpm build
 
 `pnpm check` 会依次运行类型检查和构建。构建产物位于 `lib/`，插件的 `package.json` 直接引用这些产物。
 
-插件状态通过 DSH 的 `storage-domain` 保存，领域名为 `gemini_team`。Pollux 压缩记忆使用独立的 SQLite 文件，按 Session ID 存放在 DSH storage 目录中。
+插件状态和 Pollux/Castor 全局提示词覆盖通过 DSH 的 `storage-domain` 保存，领域名为 `gemini_team`。Pollux 压缩记忆使用独立的 SQLite 文件，按 Session ID 存放在 DSH storage 目录中。
 
 ## 仓库范围
 

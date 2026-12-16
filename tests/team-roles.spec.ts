@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { snapshotSchema, teamRoles } from '../src/state/schema.ts'
+import { rolePromptOverridesSchema, snapshotSchema, teamRoles } from '../src/state/schema.ts'
 
 describe('two-agent team roles', () => {
   it('contains only Pollux and Castor', () => {
@@ -16,6 +16,14 @@ describe('two-agent team roles', () => {
       activeTask: false,
       waitingUser: false,
       castor: { childId: 'castor', messageId: 'ready' },
+    })
+    expect(parsed.success).toBe(true)
+  })
+
+  it('keeps role prompt overrides in the global schema', () => {
+    const parsed = rolePromptOverridesSchema.safeParse({
+      pollux: 'custom pollux',
+      castor: 'custom castor',
     })
     expect(parsed.success).toBe(true)
   })

@@ -2,6 +2,7 @@ import { useMemo, type ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import { MarkdownText, type MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type { ConversationNodeDefinition } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
@@ -14,6 +15,7 @@ import {
   type CastorReport,
 } from './agent-network/castor-report.ts'
 import { TeamRecoveryAction } from './team-recovery.tsx'
+import { installRolePromptView, type RolePromptClientContext } from './role-prompt.tsx'
 
 export { AgentNetworkCard } from './agent-network/card.tsx'
 export type { AgentNetworkCardProps, AgentNetworkPanelProps } from './agent-network/card.tsx'
@@ -106,12 +108,12 @@ interface CastorReportViewProps {
 
 export const name = 'gemini-team-agent-network'
 
-export const inject = ['sessions', 'slots', 'sidebarRightTabs', 'uiConversation']
+export const inject = ['sessions', 'slots', 'sidebarRightTabs', 'uiConversation', 'uiSession']
 
 interface ClientContext extends Context {
   slots: {
     inject(
-      name: 'sidebar.right.pane.tab' | 'conversation.session.header.actions' | 'conversation.input.right' | 'conversation.chat.node',
+      name: 'sidebar.right.pane.tab' | 'conversation.session.header.actions' | 'conversation.input.right' | 'conversation.chat.node' | 'conversation.view',
       setup: () => () => void,
     ): () => void
     register(options: { name: 'sidebar.right.pane.tab'; key: string }, component: (props: TabProps) => ReactNode): () => void
@@ -126,6 +128,10 @@ interface ClientContext extends Context {
     register<Data>(
       options: { name: 'conversation.chat.node'; key: string },
       component: (props: { node: { data: Data }; t?: (key: string, params?: Record<string, unknown>) => string }) => ReactNode,
+    ): () => void
+    register(
+      options: { name: 'conversation.view'; id: string; order: number; label: string | (() => string) },
+      component: (props: { sessionId: string }) => ReactNode,
     ): () => void
   }
 }
@@ -362,6 +368,7 @@ function installStyles(): () => void {
 export function apply(raw: Context): void {
   const ctx = raw as ClientContext
   ctx.effect(installStyles, 'gemini-team-agent-network: styles')
+  ctx.effect(() => installRolePromptView(ctx as unknown as RolePromptClientContext), 'gemini-team-role-prompt: view')
   ctx.effect(() => ctx.uiConversation.events.register(terminalDisplayDefinition), 'gemini-team-terminal-display: node')
   ctx.effect(
     () => ctx.uiConversation.events.register(castorReportDefinition),

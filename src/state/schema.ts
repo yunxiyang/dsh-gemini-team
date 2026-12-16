@@ -19,6 +19,11 @@ const castorBinding = z.strictObject({
   childId: id,
   messageId: id.optional(),
 })
+export const rolePromptOverridesSchema = z.strictObject({
+  pollux: z.string().optional(),
+  castor: z.string().optional(),
+})
+export type RolePromptOverrides = z.infer<typeof rolePromptOverridesSchema>
 const base = z.object({
   schemaVersion: z.literal(1),
   revision: z.int().positive(),
@@ -81,6 +86,10 @@ export const geminiTeamDomainSpec = defineDomain({
   name: 'gemini_team',
   version: 1,
   layout: 'per-record',
+  global: {
+    schema: rolePromptOverridesSchema,
+    initial: {},
+  },
   tables: {
     sessions: domainTable<SessionId, Snapshot>(snapshotSchema),
     ledgers: domainTable<SessionId, Ledger>(ledgerSchema),

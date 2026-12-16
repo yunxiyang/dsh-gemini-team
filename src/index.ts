@@ -8,10 +8,11 @@ import { watchLedgerState } from './host/ledger-state.ts'
 import { replayContextProjectionDefinition } from './host/replay-context.ts'
 import { watchSubagentCompact } from './host/subagent-compact.ts'
 import { watchCastorModel } from './host/castor-model.ts'
+import { watchRolePrompt } from './host/role-prompt.ts'
 import { LedgerService } from './state/ledger.ts'
 import { StateStore } from './state/store.ts'
 import { TeamService, isCastorInitializationMessage } from './team.ts'
-import { installRole, roleForPreset } from './roles.ts'
+import { installRole, roleForPreset, roleInstructionFor } from './roles.ts'
 import { Interactions } from './interactions.ts'
 import { installTeamTools } from './tools.ts'
 import { Supervisor } from './supervisor.ts'
@@ -42,6 +43,7 @@ export async function apply(ctx: Context): Promise<void> {
   const ledger = new LedgerService(store)
   watchSubagentCompact(ctx, store)
   watchCastorModel(ctx, store)
+  watchRolePrompt(ctx, store)
   const supervisor = new Supervisor(ctx, store, ledger, team)
   const interactions = new Interactions(
     ctx,
@@ -84,7 +86,7 @@ export async function apply(ctx: Context): Promise<void> {
     disposers.get(agent)?.()
     disposers.delete(agent)
     if (role) {
-      const removeRole = installRole(agent, role)
+      const removeRole = installRole(agent, role, () => roleInstructionFor(store.rolePromptOverrides(), role))
       const removeTools = installTeamTools(agent, role, interactions)
       disposers.set(agent, () => {
         removeTools()
