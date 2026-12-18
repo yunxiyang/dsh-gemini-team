@@ -4,6 +4,8 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { Interactions } from '../src/interactions.ts'
 
+type UserMessage = Parameters<Agent['followup']>[0]
+
 function fixture(input: {
   readonly role: 'pollux' | 'castor'
   readonly waitingUser?: boolean
@@ -15,9 +17,33 @@ function fixture(input: {
   } as unknown as Agent
   const target = {
     id: input.role === 'pollux' ? 'castor-1' : 'pollux-1',
-    followup: vi.fn(),
-    send: vi.fn(),
+    inbox: {
+      nextTurn: [] as UserMessage[],
+      nextStep: [] as UserMessage[],
+      replace: vi.fn((messageId: UserMessage['id'], replacement: UserMessage) => {
+        const turnIndex = nextTurn.findIndex(message => message.id === messageId)
+        if (turnIndex >= 0) {
+          nextTurn[turnIndex] = replacement
+          return true
+        }
+        const stepIndex = nextStep.findIndex(message => message.id === messageId)
+        if (stepIndex >= 0) {
+          nextStep[stepIndex] = replacement
+          return true
+        }
+        return false
+      }),
+    },
+    followup: vi.fn((message: UserMessage) => {
+      nextTurn.push(message)
+    }),
+    send: vi.fn((message: UserMessage, queue: 'next-turn' | 'next-step', _wakeup: boolean) => {
+      if (queue === 'next-turn') nextTurn.push(message)
+      else nextStep.push(message)
+    }),
   }
+  const nextTurn = target.inbox.nextTurn
+  const nextStep = target.inbox.nextStep
   const sendMessage = vi.fn(async () => 'message-1')
   const teams = {
     contextOf: vi.fn(async () => ({
@@ -55,7 +81,19 @@ function fixture(input: {
     agent: caller,
     signal,
   } as ToolRunContext
-  return { caller, ctx, exec, interactions, sendMessage, signal, target, teams }
+  return {
+    caller,
+    ctx,
+    exec,
+    interactions,
+    nextStep,
+    nextTurn,
+    replace: target.inbox.replace,
+    sendMessage,
+    signal,
+    target,
+    teams,
+  }
 }
 
 describe('notify_pollux routing', () => {
@@ -70,16 +108,28 @@ describe('notify_pollux routing', () => {
     expect(f.ctx.subagents.sendMessage).not.toHaveBeenCalled()
     expect(f.target.followup).toHaveBeenCalledOnce()
     expect(f.target.send).not.toHaveBeenCalled()
-    const message = f.target.followup.mock.calls[0]?.[0] as {
-      source: { kind: string; form: string; senderSessionId: string }
+    const message = f.target.followup.mock.calls[0]?.[0] as unknown as {
+      source: {
+        kind: string
+        form: string
+        senderSessionId: string
+        notifications: Array<{ goal: string; status: string }>
+      }
       content: Array<{ type: string; text?: string }>
     }
     expect(message.source).toEqual({
-      kind: 'agent-message',
+      kind: 'gemini-team-notify',
       form: 'relay',
       senderSessionId: 'castor-1',
+      notifications: [{
+        goal: '确认当前实现',
+        status: '已读取入口文件，尚未运行测试',
+      }],
     })
-    expect(message.content.map(block => block.text ?? '').join('')).toContain('目标：确认当前实现')
+    const text = message.content.map(block => block.text ?? '').join('')
+    expect(text).toContain('Castor Agent → Pollux · notify_pollux 阶段通知（1 条）')
+    expect(text).toContain('来源：Castor Agent')
+    expect(text).toContain('目标：确认当前实现')
   })
 
   it('holds the notification without waking Pollux while Pollux waits for the user', async () => {
@@ -92,6 +142,47 @@ describe('notify_pollux routing', () => {
 
     expect(f.target.followup).not.toHaveBeenCalled()
     expect(f.target.send).toHaveBeenCalledWith(expect.any(Object), 'next-step', false)
+  })
+
+  it('merges consecutive notifications into one next-turn batch', async () => {
+    const f = fixture({ role: 'castor' })
+
+    await f.interactions.notifyPollux(f.exec, { goal: '目标一', status: '状态一' })
+    await f.interactions.notifyPollux(f.exec, { goal: '目标二', status: '状态二' })
+    await f.interactions.notifyPollux(f.exec, { goal: '目标三', status: '状态三' })
+    await f.interactions.notifyPollux(f.exec, { goal: '目标四', status: '状态四' })
+
+    expect(f.target.followup).toHaveBeenCalledOnce()
+    expect(f.replace).toHaveBeenCalledTimes(3)
+    expect(f.nextTurn).toHaveLength(1)
+    const message = f.nextTurn[0]!
+    expect(message.source.kind).toBe('gemini-team-notify')
+    if (message.source.kind === 'gemini-team-notify') {
+      expect(message.source.notifications).toEqual([
+        { goal: '目标一', status: '状态一' },
+        { goal: '目标二', status: '状态二' },
+        { goal: '目标三', status: '状态三' },
+        { goal: '目标四', status: '状态四' },
+      ])
+    }
+    const text = message.content.map(block => block.type === 'text' ? block.text : '').join('')
+    expect(text).toContain('Castor Agent → Pollux · notify_pollux 阶段通知（4 条）')
+    expect(text.match(/目标：/gu)).toHaveLength(4)
+    expect(text).toContain('[4/4]')
+  })
+
+  it('merges notifications in next-step while Pollux waits for the user', async () => {
+    const f = fixture({ role: 'castor', waitingUser: true })
+
+    await f.interactions.notifyPollux(f.exec, { goal: '目标一', status: '状态一' })
+    await f.interactions.notifyPollux(f.exec, { goal: '目标二', status: '状态二' })
+
+    expect(f.target.send).toHaveBeenCalledOnce()
+    expect(f.replace).toHaveBeenCalledOnce()
+    expect(f.nextStep).toHaveLength(1)
+    expect(f.nextTurn).toHaveLength(0)
+    expect(f.nextStep[0]?.content.map(block => block.type === 'text' ? block.text : '').join(''))
+      .toContain('（2 条）')
   })
 })
 

@@ -28,6 +28,22 @@ import { activeTaskCount, activeTaskRule } from './task-list.ts'
 type Team = Awaited<ReturnType<TeamService['contextOf']>>
 type Handoff = 'work' | 'supplement' | 'ask' | 'reply'
 
+interface CastorNotification {
+  readonly goal: string
+  readonly status: string
+}
+
+declare module '@deepseek-ai/dsh-llm' {
+  interface MessageSourceMap {
+    'gemini-team-notify': {
+      readonly kind: 'gemini-team-notify'
+      readonly form: 'relay'
+      readonly senderSessionId: SessionIdType
+      readonly notifications: readonly CastorNotification[]
+    }
+  }
+}
+
 export type PolluxToolAction =
   | { readonly kind: 'reply_user'; readonly content: string }
   | { readonly kind: 'waiting_user'; readonly question: string }
@@ -115,18 +131,12 @@ export class Interactions {
       throw new TeamError(`Session ${target}: Pollux is unavailable`, 'GEMINI_AGENT_UNAVAILABLE')
     }
     exec.signal.throwIfAborted()
-    const lines = [
-      'Castor notify',
-      '',
-      `目标：${goal}`,
-      `实现情况：${status}`,
-    ]
-    const message = this.relayMessage(exec.agent!, lines.join('\n'))
-    if (team.root.waitingUser === true) {
-      targetAgent.send(message, 'next-step', false)
-      return
-    }
-    targetAgent.followup(message)
+    this.enqueueNotification(
+      targetAgent,
+      exec.agent!,
+      { goal, status },
+      team.root.waitingUser === true,
+    )
   }
 
   async correctCastor(exec: ToolRunContext, input: { content: string }): Promise<void> {
@@ -525,6 +535,63 @@ export class Interactions {
       return
     }
     await this.ctx.subagents.sendMessage(agent, target, [{ type: 'text', text }], { signal })
+  }
+
+  private enqueueNotification(
+    target: Agent,
+    sender: Agent,
+    notification: CastorNotification,
+    waitingUser: boolean,
+  ): void {
+    const pending = waitingUser ? target.inbox.nextStep : target.inbox.nextTurn
+    const tail = pending.at(-1)
+    const pendingBatch = tail !== undefined
+      && tail.source.kind === 'gemini-team-notify'
+      && tail.source.senderSessionId === sender.id
+      ? {
+          id: tail.id,
+          notifications: tail.source.notifications,
+        }
+      : undefined
+    if (pendingBatch !== undefined) {
+      const combined = this.notificationMessage(sender, [
+        ...pendingBatch.notifications,
+        notification,
+      ])
+      if (target.inbox.replace(pendingBatch.id, combined)) return
+    }
+    const message = this.notificationMessage(sender, [notification])
+    if (waitingUser) {
+      target.send(message, 'next-step', false)
+      return
+    }
+    target.followup(message)
+  }
+
+  private notificationMessage(sender: Agent, notifications: readonly CastorNotification[]) {
+    const body = [
+      `Castor Agent → Pollux · notify_pollux 阶段通知（${notifications.length} 条）`,
+      '来源：Castor Agent',
+      '',
+      ...notifications.flatMap((notification, index) => [
+        `[${index + 1}/${notifications.length}]`,
+        `目标：${notification.goal}`,
+        `实现情况：${notification.status}`,
+        ...index + 1 === notifications.length ? [] : [''],
+      ]),
+    ].join('\n')
+    return createUserMessage({
+      content: [{ type: 'text', text: body }],
+      source: {
+        kind: 'gemini-team-notify',
+        form: 'relay',
+        senderSessionId: sender.id,
+        notifications: notifications.map(notification => ({
+          goal: notification.goal,
+          status: notification.status,
+        })),
+      },
+    })
   }
 
   private relayMessage(agent: Agent, text: string) {

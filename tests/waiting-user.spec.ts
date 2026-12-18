@@ -20,14 +20,15 @@ describe('waiting-user input partition', () => {
   it('separates real user input from team traffic', () => {
     const user = message('user')
     const agent = message('agent-message')
+    const notify = message('gemini-team-notify')
     const settlement = message('subagent-settled')
     const supervisor = message('gemini-team-supervisor')
     const runtime = message('working-directory')
 
-    const result = partitionWaitingInput([supervisor, agent, runtime, user, settlement])
+    const result = partitionWaitingInput([supervisor, agent, notify, runtime, user, settlement])
 
     expect(result.user).toEqual([user])
-    expect(result.deferred).toEqual([supervisor, agent, settlement])
+    expect(result.deferred).toEqual([supervisor, agent, notify, settlement])
     expect(result.ignored).toEqual([])
     expect(result.immediate).toEqual([runtime])
   })
