@@ -53,6 +53,8 @@ describe('two-agent tool boundaries', () => {
 
   it('keeps both role prompts on the same two-agent boundary', () => {
     expect(roleInstructions.pollux).toContain('Castor')
+    expect(roleInstructions.pollux).toContain('安排 Castor 确认相关功能当前的实际实现状态')
+    expect(roleInstructions.pollux).not.toContain('写清楚应该的实现')
     expect(roleInstructions.pollux).not.toContain('成员')
     expect(roleInstructions.pollux).toContain('notify_pollux')
     expect(roleInstructions.pollux).toContain('correct_castor')

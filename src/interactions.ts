@@ -328,7 +328,7 @@ export class Interactions {
 
   private assertActive(team: Team): void {
     if (team.root.activeTask !== true) {
-      throw new TeamError('当前没有进行中的团队工作。请等待 Pollux 发起新的 work。', 'GEMINI_WORK_NOT_FOUND')
+      throw new TeamError('当前没有进行中的团队工作，无法执行此操作。需要开始一项工作时，请调用 start_work。', 'GEMINI_WORK_NOT_FOUND')
     }
   }
 

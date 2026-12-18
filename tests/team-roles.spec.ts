@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import { Interactions } from '../src/interactions.ts'
 import { rolePromptOverridesSchema, snapshotSchema, teamRoles } from '../src/state/schema.ts'
 
 describe('two-agent team roles', () => {
@@ -37,5 +39,53 @@ describe('two-agent team roles', () => {
       role: 'castor',
     })
     expect(parsed.success).toBe(false)
+  })
+
+  it('tells Pollux how to start work when a team action requires an active work', async () => {
+    const interactions = new Interactions(
+      { on: () => () => undefined } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      async () => undefined,
+    )
+    const team: {
+      rootId: string
+      root: {
+        activeTask: boolean
+        castor: { childId: string }
+      }
+    } = {
+      rootId: 'pollux',
+      root: {
+        activeTask: false,
+        castor: { childId: 'castor' },
+      },
+    }
+    const polluxHandoff = (interactions as unknown as {
+      polluxHandoff(
+        team: {
+          rootId: string
+          root: {
+            activeTask: boolean
+            castor: { childId: string }
+          }
+        },
+        agent: Agent,
+        kind: 'ask',
+        content: string,
+        signal: AbortSignal,
+      ): Promise<void>
+    }).polluxHandoff.bind(interactions)
+
+    await expect(polluxHandoff(
+      team,
+      { id: 'pollux' } as Agent,
+      'ask',
+      '确认当前实现',
+      new AbortController().signal,
+    )).rejects.toThrow(
+      '当前没有进行中的团队工作，无法执行此操作。需要开始一项工作时，请调用 start_work。',
+    )
   })
 })

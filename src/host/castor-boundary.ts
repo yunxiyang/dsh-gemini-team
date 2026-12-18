@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import { assembleContextFor, type Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-compaction'
 import { createAssistantMessage, createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import type { ContextCheckpoint } from './context-checkpoint.ts'
 
 const BOUNDARY_TOOL = 'notify_pollux'
@@ -31,7 +32,14 @@ export class CastorBoundary {
     const stopRequest = agent.ctx.on('agent/request', async (payload, next) => {
       const config = await next()
       if (payload.agent === agent) {
-        this.inject(agent, payload.turn, payload.step, config.provider, config.model)
+        await this.inject(
+          agent,
+          payload.turn,
+          payload.step,
+          config.provider,
+          config.model,
+          payload.signal,
+        )
       }
       return config
     }, { prepend: true })
@@ -42,17 +50,19 @@ export class CastorBoundary {
     }
   }
 
-  private inject(
+  private async inject(
     agent: Agent,
     turn: number,
     step: number,
     provider: string,
     model: string,
-  ): void {
+    signal: AbortSignal,
+  ): Promise<void> {
     if (!this.pending.has(agent)) return
     if (provider === '' || model === '') {
       throw new Error(`Session ${agent.id}: cannot inject notify_pollux boundary without a model route`)
     }
+    await this.commitSystemHead(agent, turn, step, signal)
 
     const callId = ToolCallId(`gemini-team-boundary-${randomUUID()}`)
     const assistant = createAssistantMessage({
@@ -95,5 +105,36 @@ export class CastorBoundary {
     this.pending.delete(agent)
     this.checkpoint.resetAnchor(agent)
     this.ctx.logger.info(`gemini-team injected notify_pollux boundary: session=${agent.id} turn=${turn} step=${step}`)
+  }
+
+  private async commitSystemHead(
+    agent: Agent,
+    turn: number,
+    step: number,
+    signal: AbortSignal,
+  ): Promise<void> {
+    if (agent.session.surface.systemNodes.length > 0) return
+    if (agent.session.surface.nodes.length > 0) {
+      throw new Error(`Session ${agent.id}: cannot commit a protected system head after surface content already exists`)
+    }
+    const selection = agent.model.current()
+    if (selection === undefined) {
+      throw new Error(`Session ${agent.id}: cannot commit system prompt without a model selection`)
+    }
+    const assembly = await agent.ctx.systemPrompt.assemble({
+      ...assembleContextFor(agent, signal),
+      modelSelection: selection,
+      toolStep: ToolStep.capture(agent.ctx.tools, agent),
+    })
+    for (const update of assembly.systemUpdates(false)) {
+      agent.session.append('system/message', {
+        turn,
+        step,
+        message: update.message,
+      }, update.intent)
+    }
+    if (agent.session.surface.systemNodes.length === 0) {
+      throw new Error(`Session ${agent.id}: system prompt did not commit a protected surface head`)
+    }
   }
 }
