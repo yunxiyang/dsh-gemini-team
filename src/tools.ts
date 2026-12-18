@@ -3,12 +3,45 @@ import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-shell'
 import type { Interactions } from './interactions.ts'
+import type { ContextCheckpoint } from './host/context-checkpoint.ts'
 import type { Role } from './roles.ts'
 import { castorHandoffKinds } from './state/schema.ts'
 
 const text = { type: 'string' } as const
 const json = (value: unknown) => [{ type: 'text' as const, text: JSON.stringify(value) }]
 const accepted = { type: 'object', additionalProperties: false, properties: { accepted: { type: 'boolean' } } } as const
+const notifyOutput = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    accepted: { type: 'boolean', required: true },
+    interrupted: {
+      type: 'array',
+      required: true,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          name: { ...text, required: true },
+          arguments: { ...text, required: true },
+        },
+      },
+    },
+  },
+} as const
+const notifyRender = (_args: unknown, value: {
+  accepted: boolean
+  interrupted: readonly { name: string; arguments: string }[]
+}) => [{
+  type: 'text' as const,
+  text: value.interrupted.length === 0
+    ? '已通知 Pollux。'
+    : [
+        '已通知 Pollux。',
+        '继续执行被拦截的工具调用：',
+        ...value.interrupted.map(call => `${call.name}(${call.arguments})`),
+      ].join('\n'),
+}]
 const terminalOutput = {
   type: 'object',
   additionalProperties: false,
@@ -29,7 +62,12 @@ const taskListRender = (_args: unknown, value: { content: string }) => [
   { type: 'text' as const, text: value.content || '任务列表为空。' },
 ]
 
-export function installTeamTools(agent: Agent, role: Role, interactions: Interactions): () => void {
+export function installTeamTools(
+  agent: Agent,
+  role: Role,
+  interactions: Interactions,
+  checkpoint: ContextCheckpoint,
+): () => void {
   const tools: ToolDefinition[] = []
 
   if (role === 'pollux') {
@@ -47,6 +85,22 @@ export function installTeamTools(agent: Agent, role: Role, interactions: Interac
         parameters: { content: { ...text, required: true } },
         output: { schema: taskListOutput, render: taskListRender },
         execute: ({ content }, exec) => interactions.updateTaskList(exec, { content }),
+      }),
+      defineTool({
+        name: 'correct_castor',
+        description: '向当前正在执行的 Castor 发送方向纠正。纠正会直接插入 Castor 的下一步，不结清当前 work，也不结束 Pollux 当前 turn。',
+        parameters: {
+          content: {
+            ...text,
+            required: true,
+            description: '说明 Castor 当前具体哪里偏离了目标，以及应该修正到的方向。',
+          },
+        },
+        output: { schema: accepted, render: (_args, value) => json(value) },
+        async execute({ content }, exec) {
+          await interactions.correctCastor(exec, { content })
+          return { accepted: true as const }
+        },
       }),
       defineTool({
         name: 'reply_user',
@@ -136,13 +190,29 @@ export function installTeamTools(agent: Agent, role: Role, interactions: Interac
         },
       }),
       defineTool({
-        name: 'report_pollux_msg',
-        description: '向 Pollux 发送一条中间报告。可以多次调用，发送后继续当前工作。',
-        parameters: { content: { ...text, required: true } },
-        output: { schema: accepted, render: (_args, value) => json(value) },
+        name: 'notify_pollux',
+        description: '向 Pollux 发送一条中间通知，总结上一次 notify_pollux 工具调用之后到这次调用之前的执行情况。该通知不结清当前 work，也不改变任务状态。',
+        parameters: {
+          goal: {
+            ...text,
+            required: true,
+            description: '自上一次 notify_pollux 调用之后，这段时间原本要完成什么。',
+          },
+          status: {
+            ...text,
+            required: true,
+            description: '这段时间实际得到的结果、完成程度和限制，只写已经发生的结果，不写后续计划。',
+          },
+        },
+        output: { schema: notifyOutput, render: notifyRender },
         async execute(args, exec) {
-          await interactions.reportPolluxMessage(exec, args)
-          return { accepted: true as const }
+          const interrupted = checkpoint.interruptedOf(exec.agent).map(call => ({
+            name: call.name,
+            arguments: JSON.stringify(call.arguments) ?? String(call.arguments),
+          }))
+          await interactions.notifyPollux(exec, args)
+          checkpoint.consume(exec.agent)
+          return { accepted: true as const, interrupted }
         },
       }),
       defineTool({

@@ -19,11 +19,11 @@ Pollux 是用户唯一面对的 Agent。插件移除 Pollux 的通用执行工�
 
 - 任务清单：`read_task_list`、`update_task_list`
 - 与用户交互：`reply_user`、`waiting_user`
-- 与 Castor 交互：`start_work`、`supplement_work`、`ask_castor`、`reply_castor`
+- 与 Castor 交互：`start_work`、`supplement_work`、`ask_castor`、`reply_castor`、`correct_castor`
 - 团队控制：`wait_team`、`team_finish`、`team_stop`
 - 状态读取：`team_status`
 
-Pollux 的用户交互、Castor 交互和团队控制工具同时承担终止意图：工具成功后调用 `concludeTurn()` 结束当前 turn。`read_task_list`、`update_task_list` 和 `team_status` 不结束 turn。
+Pollux 的用户交互、Castor 交接和团队控制工具同时承担终止意图：工具成功后调用 `concludeTurn()` 结束当前 turn。`read_task_list`、`update_task_list`、`correct_castor` 和 `team_status` 不结束 turn。
 
 `update_task_list` 和发起工作的工具只检查 `active: true` 的数量，不判断任务内容。任务清单用于状态展示，不构成程序状态机。
 
@@ -32,11 +32,15 @@ Pollux 的用户交互、Castor 交互和团队控制工具同时承担终止意
 Castor 使用完整执行工具集，并额外安装：
 
 - `team_handoff`：向 Pollux 提问或回答 Pollux 的问题
-- `report_pollux_msg`：发送中间报告
+- `notify_pollux`：发送不结清当前 `work` 的中间通知
 - `report_pollux_result`：提交最终结果并结清当前 `work`
 - `report_pollux_failure`：提交失败结论并结清当前 `work`
 - `run_checks`：在只读沙箱中执行构建、测试或验证命令
 - `team_status`：读取当前团队账本
+
+Castor 启动以及每次成功压缩后，会在首个实际模型请求前注入一对假的 `notify_pollux` 调用与结果，作为“上一次通知”的上下文边界。每个 turn 记录一次上下文基准；上下文增长达到 24K 时，全局 guard 拒绝除 `notify_pollux` 外的工具，要求总结从上一个 `notify_pollux` 调用之后到当前调用之前的执行情况。每次真实 `notify_pollux` 成功后重置锚点，下一次再增长 24K 会再次触发检查点。
+
+被拦截的工具调用保存在检查点中，`notify_pollux` 成功后原样返回给 Castor，用于继续原调用。`notify_pollux` 投递到 Pollux 的 `next-turn`，Pollux 运行中不插入当前 turn，空闲时直接唤醒。`correct_castor` 通过 `next-step` 直接插入 Castor 的下一步。
 
 ## 3. 初始化与恢复
 

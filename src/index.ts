@@ -4,6 +4,8 @@ import type {} from '@deepseek-ai/dsh-agent-loop'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { CacheGuard } from './host/cache-guard.ts'
+import { CastorBoundary } from './host/castor-boundary.ts'
+import { ContextCheckpoint } from './host/context-checkpoint.ts'
 import { watchLedgerState } from './host/ledger-state.ts'
 import { replayContextProjectionDefinition } from './host/replay-context.ts'
 import { watchSubagentCompact } from './host/subagent-compact.ts'
@@ -32,6 +34,7 @@ export const inject = [
   'storageDomain',
   'subagents',
   'systemPrompt',
+  'tokenMeter',
   'tools',
   'userQuestions',
   'workspaceRegistry',
@@ -41,6 +44,9 @@ export async function apply(ctx: Context): Promise<void> {
   const store = await StateStore.open(ctx)
   const team = new TeamService(ctx, store)
   const ledger = new LedgerService(store)
+  const checkpoint = new ContextCheckpoint(ctx)
+  const boundary = new CastorBoundary(ctx, checkpoint)
+  ctx.effect(() => checkpoint.installGuard(), 'gemini-team: context checkpoint guard')
   watchSubagentCompact(ctx, store)
   watchCastorModel(ctx, store)
   watchRolePrompt(ctx, store)
@@ -87,8 +93,10 @@ export async function apply(ctx: Context): Promise<void> {
     disposers.delete(agent)
     if (role) {
       const removeRole = installRole(agent, role, () => roleInstructionFor(store.rolePromptOverrides(), role))
-      const removeTools = installTeamTools(agent, role, interactions)
+      const removeTools = installTeamTools(agent, role, interactions, checkpoint)
+      const removeBoundary = role === 'castor' ? boundary.install(agent) : undefined
       disposers.set(agent, () => {
+        removeBoundary?.()
         removeTools()
         removeRole()
       })
@@ -138,10 +146,11 @@ export async function apply(ctx: Context): Promise<void> {
     return next()
   }, { prepend: true })
 
-  ctx.on('agent/pre-step', async ({ agent, messages, signal, step }, next) => {
+  ctx.on('agent/pre-step', async ({ agent, messages, signal, step, turn }, next) => {
     const firstTurn = ctx.agents.turnBoundaryOf(agent.session).lastTurn === 0
     await alignComposition(agent)
     const role = configure(agent)
+    if (role === 'castor') checkpoint.observe(agent, turn, step)
     const modelSelection = agent.model.current()
     if (messages.length > 0) {
       ctx.logger.info(
@@ -149,7 +158,8 @@ export async function apply(ctx: Context): Promise<void> {
         + `composed=${String(ctx.agentPresets.composedPreset(agent.ctx))}, role=${String(role)}, `
         + `installed=${String(disposers.has(agent))}, tools=${ctx.tools.getAll(agent)
           .map(tool => tool.name)
-          .filter(name => name.startsWith('team_') || name.startsWith('report_') || name.startsWith('ask_') || name.startsWith('reply_'))
+          .filter(name => name.startsWith('team_') || name.startsWith('report_') || name.startsWith('ask_') || name.startsWith('reply_')
+            || name === 'notify_pollux' || name === 'correct_castor')
           .join(',')}`,
       )
     }

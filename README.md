@@ -11,7 +11,7 @@ DeepSeek Harness 的双 Agent 团队插件。用户只与根 Agent **Pollux** �
 ```
 
 - **Pollux**：面向用户，维护自然语言任务清单，判断是否直接回答或把工作交给 Castor。Pollux 的工具集只包含团队、任务清单和终止交互所需的工具。
-- **Castor**：拥有完整执行工具集，包括工作区读写、命令、测试、Skill、Job、Schedule 和 Web Fetch，并通过报告工具向 Pollux 交付中间结果与最终结果。
+- **Castor**：拥有完整执行工具集，包括工作区读写、命令、测试、Skill、Job、Schedule 和 Web Fetch，并通过通知和最终报告工具向 Pollux 交付阶段检查点与最终结果。
 - **团队账本**：记录 Pollux 与 Castor 之间的 `work`、`question` 和用户通道交互。Supervisor 定期检查未结清交互、恢复离线 Agent，并处理运行时或账本异常。
 - **终止意图**：Pollux 每次结束 turn 都必须调用一个终止工具；缺失时通过 `agent/turn-stopping` 发起结构化恢复，避免 loop 静默结束。
 - **等待用户**：`waiting_user` 结束当前 turn；等待期间 Castor 的消息会保留，收到真实用户输入后再恢复 Pollux。
@@ -37,7 +37,7 @@ DeepSeek Harness 的双 Agent 团队插件。用户只与根 Agent **Pollux** �
 - **实际上下文**：在输入框右侧显示最近一次请求的实际输入估算和上下文窗口占比。
 - **提示词**：在 Pollux/Castor 会话的顶部页签查看和编辑角色提示词；支持在默认、当前和自动保存的草稿之间切换，保存后对所有双子会话全局生效。
 - **恢复入口**：在输入框右侧提供团队停止/恢复操作。
-- **Castor 报告**：将中间报告、最终结果和失败报告渲染为对话节点。
+- **Castor 报告**：将 Castor 的最终结果和失败报告渲染为对话节点。
 
 ## 要求
 

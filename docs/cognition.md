@@ -21,7 +21,7 @@ Pollux 与 Castor 之间只有三种交互：
 - `question`：一方提问，另一方回答。
 - `user`：用户与 Pollux 的对话。
 
-Castor 的 `report_pollux_msg` 用于可重复的中间报告，不改变账本；`report_pollux_result` 和 `report_pollux_failure` 用于结清当前 `work`。
+Castor 的 `notify_pollux` 用于发送可重复的中间通知，不改变账本；`report_pollux_result` 和 `report_pollux_failure` 用于结清当前 `work`。Pollux 的 `correct_castor` 用于向 Castor 发送方向纠正。
 
 Pollux 每次结束 turn 都必须调用一个终止工具，明确结束目的。若 Pollux 忘记调用，插件通过结束时的检查恢复终止意图，并执行程序侧动作。
 

@@ -99,11 +99,49 @@ export class Interactions {
     return { accepted: true as const }
   }
 
-  async reportPolluxMessage(exec: ToolRunContext, input: { content: string }): Promise<void> {
+  async notifyPollux(
+    exec: ToolRunContext,
+    input: { goal: string; status: string },
+  ): Promise<void> {
     const team = await this.castorTeam(exec)
-    this.assertActive(team)
-    this.assertOpenPolluxWork(team)
-    await this.sendText(exec.agent!, SessionId(team.rootId), `Castor report-msg\n\n${input.content}`, exec.signal)
+    const goal = input.goal.trim()
+    const status = input.status.trim()
+    if (goal === '' || status === '') {
+      throw new TeamError('notify_pollux 需要非空的 goal 和 status。', 'GEMINI_BAD_CALL')
+    }
+    const target = SessionId(team.rootId)
+    const targetAgent = this.ctx.agents.get(target)
+    if (targetAgent === undefined) {
+      throw new TeamError(`Session ${target}: Pollux is unavailable`, 'GEMINI_AGENT_UNAVAILABLE')
+    }
+    exec.signal.throwIfAborted()
+    const lines = [
+      'Castor notify',
+      '',
+      `目标：${goal}`,
+      `实现情况：${status}`,
+    ]
+    const message = this.relayMessage(exec.agent!, lines.join('\n'))
+    if (team.root.waitingUser === true) {
+      targetAgent.send(message, 'next-step', false)
+      return
+    }
+    targetAgent.followup(message)
+  }
+
+  async correctCastor(exec: ToolRunContext, input: { content: string }): Promise<void> {
+    const team = await this.polluxTeam(exec)
+    const content = input.content.trim()
+    if (content === '') throw new TeamError('correct_castor 需要非空的 content。', 'GEMINI_BAD_CALL')
+    const castor = team.root.castor
+    if (castor === undefined) throw new TeamError('Castor 尚未就绪。', 'GEMINI_STATE_MISSING')
+    exec.signal.throwIfAborted()
+    await this.ctx.subagents.sendMessage(
+      exec.agent!,
+      SessionId(castor.childId),
+      [{ type: 'text', text: `Pollux correction\n\n${content}` }],
+      { signal: exec.signal },
+    )
   }
 
   async reportPolluxResult(exec: ToolRunContext, input: { content: string }): Promise<void> {
@@ -483,21 +521,25 @@ export class Interactions {
       if (targetAgent === undefined) {
         throw new TeamError(`Session ${target}: Pollux is unavailable while waiting for the user`, 'GEMINI_AGENT_UNAVAILABLE')
       }
-      const senderRole = this.store.read(agent.session)?.role ?? agent.id
-      targetAgent.send(createUserMessage({
-        content: [
-          { type: 'text', text: `Agent ${senderRole} sent a message: ` },
-          { type: 'text', text },
-        ],
-        source: {
-          kind: 'agent-message',
-          form: 'relay',
-          senderSessionId: agent.id,
-        },
-      }), 'next-step', false)
+      targetAgent.send(this.relayMessage(agent, text), 'next-step', false)
       return
     }
     await this.ctx.subagents.sendMessage(agent, target, [{ type: 'text', text }], { signal })
+  }
+
+  private relayMessage(agent: Agent, text: string) {
+    const senderRole = this.store.read(agent.session)?.role ?? agent.id
+    return createUserMessage({
+      content: [
+        { type: 'text', text: `Agent ${senderRole} sent a message: ` },
+        { type: 'text', text },
+      ],
+      source: {
+        kind: 'agent-message',
+        form: 'relay',
+        senderSessionId: agent.id,
+      },
+    })
   }
 
   private handoffChannel(
