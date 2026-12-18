@@ -8,11 +8,13 @@ import type {} from '@deepseek-ai/dsh-tools'
 import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import type {} from '@deepseek-ai/dsh-user-questions'
 import { appendUserDisplay } from '../pollux-terminal.ts'
+import {
+  CACHE_GUARD_LABEL_COMPACT,
+  CACHE_GUARD_LABEL_STOP,
+  CACHE_GUARD_QUESTION_ID,
+  formatCacheGuardDetail,
+} from '../cache-guard-contract.ts'
 import type { Role } from '../roles.ts'
-
-const ASK_ID = 'pollux-cache-prefix'
-const ASK_LABEL_COMPACT = '先压缩'
-const ASK_LABEL_CONTINUE = '直接继续'
 
 interface Fingerprint {
   readonly hash: string
@@ -122,6 +124,17 @@ function changeReasons(previous: Fingerprint, current: Fingerprint): string[] {
   return reasons
 }
 
+function restoreTextOf(messages: readonly UserMessage[]): string {
+  return messages
+    .filter(message => message.source.kind === 'user')
+    .map(message => message.content
+      .filter(block => block.type === 'text')
+      .map(block => block.text)
+      .join(''))
+    .filter(text => text !== '')
+    .join('\n\n')
+}
+
 export class CacheGuard {
   private readonly baselines = new WeakMap<Agent, Fingerprint>()
 
@@ -147,29 +160,36 @@ export class CacheGuard {
       agent: input.agent,
       signal: input.signal,
       questions: [{
-        id: ASK_ID,
+        id: CACHE_GUARD_QUESTION_ID,
         header: '缓存可能失效',
         question: `Pollux的请求前缀发生变化（${reasons.join('、')}），现有缓存可能无法复用。是否先压缩当前上下文？`,
+        detail: formatCacheGuardDetail(restoreTextOf(input.messages)),
         options: [
           {
-            label: ASK_LABEL_COMPACT,
-            description: '先压缩Pollux上下文，压缩成功后再开始本次 turn。',
+            label: CACHE_GUARD_LABEL_COMPACT,
+            description: '先压缩 Pollux 上下文，压缩成功后再开始本次 turn。',
           },
           {
-            label: ASK_LABEL_CONTINUE,
-            description: '跳过压缩，直接开始本次 turn。',
+            label: CACHE_GUARD_LABEL_STOP,
+            description: '停止本次操作，并把输入还原到输入框。',
           },
         ],
       }],
     })
-    const selected = answer.answers.find(item => item.id === ASK_ID)?.selected[0]
-    if (selected !== ASK_LABEL_COMPACT && selected !== ASK_LABEL_CONTINUE) {
+    const selected = answer.answers.find(item => item.id === CACHE_GUARD_QUESTION_ID)?.selected[0]
+
+    if (selected === undefined) {
+      this.baselines.set(input.agent, current)
+      return input.decision
+    }
+    if (selected === CACHE_GUARD_LABEL_STOP) {
+      return { kind: 'reject' }
+    }
+    if (selected !== CACHE_GUARD_LABEL_COMPACT) {
       throw new Error(`缓存前缀选择无效：${String(selected)}`)
     }
 
     this.baselines.set(input.agent, current)
-    if (selected === ASK_LABEL_CONTINUE) return input.decision
-
     this.deferCompaction(input.agent, input.messages)
     return { kind: 'reject' }
   }

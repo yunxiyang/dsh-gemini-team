@@ -11,6 +11,10 @@ import { AgentNetworkPanel } from './agent-network/card.tsx'
 import { SessionStatusAction } from './agent-network/session-status.tsx'
 import { AGENT_NETWORK_STYLE_ID, agentNetworkStyles } from './agent-network/style.ts'
 import {
+  CacheGuardPromptPanel,
+  isCacheGuardPendingQuestion,
+} from './cache-guard.tsx'
+import {
   parseCastorReportText,
   type CastorReport,
 } from './agent-network/castor-report.ts'
@@ -113,7 +117,7 @@ export const inject = ['sessions', 'slots', 'sidebarRightTabs', 'uiConversation'
 interface ClientContext extends Context {
   slots: {
     inject(
-      name: 'sidebar.right.pane.tab' | 'conversation.session.header.actions' | 'conversation.input.right' | 'conversation.chat.node' | 'conversation.view',
+      name: 'sidebar.right.pane.tab' | 'conversation.session.header.actions' | 'conversation.input.right' | 'conversation.composer' | 'conversation.chat.node' | 'conversation.view',
       setup: () => () => void,
     ): () => void
     register(options: { name: 'sidebar.right.pane.tab'; key: string }, component: (props: TabProps) => ReactNode): () => void
@@ -124,6 +128,21 @@ interface ClientContext extends Context {
     register(
       options: { name: 'conversation.input.right'; id: string; order: number },
       component: (props: InputRightProps) => ReactNode,
+    ): () => void
+    register<M>(
+      options: {
+        name: 'conversation.composer'
+        priority?: number
+        select: (props: {
+          readonly sessionId?: string | undefined
+          readonly session?: unknown
+          readonly pendingInteraction?: unknown
+        }) => M | null
+      },
+      component: (props: {
+        readonly matched: M
+        readonly inputActions: { setDraft(text: string): void }
+      }) => ReactNode,
     ): () => void
     register<Data>(
       options: { name: 'conversation.chat.node'; key: string },
@@ -411,6 +430,14 @@ export function apply(raw: Context): void {
       <GeminiTeamRecovery sessionId={props.sessionId} useProjection={props.useProjection} />
     ),
   )), 'gemini-team-agent-network: input recovery')
+  ctx.effect(() => ctx.slots.inject('conversation.composer', () => ctx.slots.register({
+    name: 'conversation.composer',
+    priority: -10,
+    select: ({ pendingInteraction }) =>
+      isCacheGuardPendingQuestion(pendingInteraction) ? pendingInteraction : null,
+  }, props => (
+    <CacheGuardPromptPanel pending={props.matched} inputActions={props.inputActions} />
+  ))), 'gemini-team-cache-guard: composer')
   ctx.effect(() => ctx.slots.inject('conversation.chat.node', () => ctx.slots.register(
     { name: 'conversation.chat.node', key: 'gemini-team-display' },
     TerminalDisplayView,
