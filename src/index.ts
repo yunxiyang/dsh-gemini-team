@@ -41,6 +41,9 @@ export const inject = [
 ]
 
 export async function apply(ctx: Context): Promise<void> {
+  const { agentPresetProjectionDefinition } = await import('@deepseek-ai/dsh-agent-preset-registry')
+  const presetProjection = await ctx.sessionProjections.register(agentPresetProjectionDefinition)
+  const replayProjection = await ctx.sessionProjections.register(replayContextProjectionDefinition)
   const store = await StateStore.open(ctx)
   const team = new TeamService(ctx, store)
   const ledger = new LedgerService(store)
@@ -58,14 +61,13 @@ export async function apply(ctx: Context): Promise<void> {
     ledger,
     rootId => supervisor.stopTeam(rootId),
   )
-  const cacheGuard = new CacheGuard(ctx)
+  const cacheGuard = new CacheGuard(ctx, session => replayProjection.stateOf(session).totalTokens)
   watchLedgerState(ctx, store, ledger, sessionId => supervisor.forceReset(SessionId(sessionId)))
   supervisor.start()
 
   const disposers = new Map<Agent, () => void>()
   const selectedPresets = new WeakMap<Agent, string>()
   const observedPresets = new WeakMap<Agent, string | null>()
-  let presetProjection!: { stateOf(session: Agent['session']): string | null }
 
   function updateObservedPreset(agent: Agent): string | null {
     const value = presetProjection.stateOf(agent.session)
@@ -246,9 +248,6 @@ export async function apply(ctx: Context): Promise<void> {
     disposers.clear()
   })
 
-  const { agentPresetProjectionDefinition } = await import('@deepseek-ai/dsh-agent-preset-registry')
-  presetProjection = await ctx.sessionProjections.register(agentPresetProjectionDefinition)
-  await ctx.sessionProjections.register(replayContextProjectionDefinition)
   for (const agent of ctx.agents.list()) configure(agent)
   supervisor.request()
   ctx.logger.info('geminiTeam storage domain opened')

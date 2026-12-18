@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { assembleContextFor, type Agent, type ModelSelection, type PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-compaction'
+import type {} from '@deepseek-ai/dsh-token-meter'
 import { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tools'
@@ -15,6 +16,7 @@ import {
   formatCacheGuardDetail,
 } from '../cache-guard-contract.ts'
 import type { Role } from '../roles.ts'
+import type { PolluxCompactionPreview } from '../compaction/engine.ts'
 
 interface Fingerprint {
   readonly hash: string
@@ -22,6 +24,10 @@ interface Fingerprint {
   readonly system: string
   readonly tools: string
   readonly toolHistory: string
+}
+
+interface PreviewableCompaction {
+  previewCompactNow?(agent: Agent): PolluxCompactionPreview | null
 }
 
 interface GuardInput {
@@ -135,10 +141,19 @@ function restoreTextOf(messages: readonly UserMessage[]): string {
     .join('\n\n')
 }
 
+function formatTokenCount(value: number): string {
+  if (value < 1_000) return String(value)
+  if (value < 1_000_000) return `${Math.round(value / 100) / 10}K`
+  return `${Math.round(value / 100_000) / 10}M`
+}
+
 export class CacheGuard {
   private readonly baselines = new WeakMap<Agent, Fingerprint>()
 
-  constructor(private readonly ctx: Context) {}
+  constructor(
+    private readonly ctx: Context,
+    private readonly replayTokens: (session: Agent['session']) => number,
+  ) {}
 
   async guard(input: GuardInput): Promise<PreStepDecision> {
     if (input.role !== 'pollux'
@@ -155,14 +170,25 @@ export class CacheGuard {
     }
     if (previous.hash === current.hash) return input.decision
 
+    const preview = this.previewCompaction(input.agent)
+    if (preview === null || preview.shadowedTokenCount <= 0) {
+      this.baselines.set(input.agent, current)
+      return input.decision
+    }
     const reasons = changeReasons(previous, current)
+    const contextTokens = this.actualContextTokens(input.agent)
+    const contextSummary = contextTokens === undefined
+      ? ''
+      : `当前上下文 ${formatTokenCount(contextTokens)}，`
+        + `本次需压缩 ${formatTokenCount(preview.shadowedTokenCount)}。`
     const answer = await this.ctx.userQuestions.ask({
       agent: input.agent,
       signal: input.signal,
       questions: [{
         id: CACHE_GUARD_QUESTION_ID,
         header: '缓存可能失效',
-        question: `Pollux的请求前缀发生变化（${reasons.join('、')}），现有缓存可能无法复用。是否先压缩当前上下文？`,
+        question: `Pollux的请求前缀发生变化（${reasons.join('、')}），现有缓存可能无法复用。`
+          + `${contextSummary}是否先压缩当前上下文？`,
         detail: formatCacheGuardDetail(restoreTextOf(input.messages)),
         options: [
           {
@@ -192,6 +218,25 @@ export class CacheGuard {
     this.baselines.set(input.agent, current)
     this.deferCompaction(input.agent, input.messages)
     return { kind: 'reject' }
+  }
+
+  private actualContextTokens(agent: Agent): number | undefined {
+    const pressureTokens = this.ctx.tokenMeter.contextPressure(agent.session).pressureTokens
+    if (pressureTokens === undefined) return undefined
+    return pressureTokens + this.replayTokens(agent.session)
+  }
+
+  private previewCompaction(agent: Agent): PolluxCompactionPreview | null {
+    const compaction = this.ctx.agentPresets.serviceFor(agent, 'compaction') as unknown as
+      | PreviewableCompaction
+      | undefined
+    if (compaction === undefined) {
+      throw new Error('Pollux当前没有可用于缓存预检的压缩服务')
+    }
+    if (typeof compaction.previewCompactNow !== 'function') {
+      throw new Error('Pollux当前压缩服务不支持缓存预检')
+    }
+    return compaction.previewCompactNow(agent)
   }
 
   private async currentFingerprint(
