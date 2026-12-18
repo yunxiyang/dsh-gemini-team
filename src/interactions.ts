@@ -26,7 +26,7 @@ import type { TeamService } from './team.ts'
 import { activeTaskCount, activeTaskRule } from './task-list.ts'
 
 type Team = Awaited<ReturnType<TeamService['contextOf']>>
-type Handoff = 'work' | 'supplement' | 'ask' | 'reply'
+type Handoff = 'work' | 'ask' | 'reply'
 
 interface CastorNotification {
   readonly goal: string
@@ -49,7 +49,6 @@ export type PolluxToolAction =
   | { readonly kind: 'waiting_user'; readonly question: string }
   | { readonly kind: 'wait_team' }
   | { readonly kind: 'start_work'; readonly content: string }
-  | { readonly kind: 'supplement_work'; readonly content: string }
   | { readonly kind: 'ask_castor'; readonly content: string }
   | { readonly kind: 'reply_castor'; readonly content: string }
   | { readonly kind: 'team_finish' }
@@ -100,7 +99,7 @@ export class Interactions {
       if (this.waiting.has(team.rootId) || team.root.waitingUser === true) {
         throw new TeamError('当前正在等待用户回答。收到真实用户回复后再继续团队交互。', 'GEMINI_WAITING_USER')
       }
-      if (!['work', 'supplement', 'ask', 'reply'].includes(input.kind)) {
+      if (!['work', 'ask', 'reply'].includes(input.kind)) {
         throw new TeamError(`Pollux cannot send ${input.kind}`, 'GEMINI_ROLE_MISMATCH')
       }
       return this.polluxHandoff(team, exec.agent, input.kind as Handoff, input.content, exec.signal)
@@ -145,11 +144,15 @@ export class Interactions {
     if (content === '') throw new TeamError('correct_castor 需要非空的 content。', 'GEMINI_BAD_CALL')
     const castor = team.root.castor
     if (castor === undefined) throw new TeamError('Castor 尚未就绪。', 'GEMINI_STATE_MISSING')
+    this.assertActive(team)
+    if (this.ledger.balance(team.rootId, 'pollux', 'castor', 'work') === 0) {
+      throw new TeamError('当前没有开放的 work，无法向 Castor 发送要求或纠正。', 'GEMINI_LEDGER_NO_DEBT')
+    }
     exec.signal.throwIfAborted()
     await this.ctx.subagents.sendMessage(
       exec.agent!,
       SessionId(castor.childId),
-      [{ type: 'text', text: `Pollux correction\n\n${content}` }],
+      [{ type: 'text', text: `Pollux instruction\n\n${content}` }],
       { signal: exec.signal },
     )
   }
@@ -396,7 +399,6 @@ export class Interactions {
       case 'waiting_user': return { kind: decision.kind, question: requireContent(content, decision.kind) }
       case 'wait_team': return { kind: decision.kind }
       case 'start_work': return { kind: decision.kind, content: requireContent(content, decision.kind) }
-      case 'supplement_work': return { kind: decision.kind, content: requireContent(content, decision.kind) }
       case 'ask_castor': return { kind: decision.kind, content: requireContent(content, decision.kind) }
       case 'reply_castor': return { kind: decision.kind, content: requireContent(content, decision.kind) }
       case 'team_finish': return { kind: decision.kind }
@@ -435,14 +437,11 @@ export class Interactions {
         }
         return
       case 'start_work':
-      case 'supplement_work':
       case 'ask_castor':
       case 'reply_castor': {
         const kind = action.kind === 'start_work'
           ? 'work'
-          : action.kind === 'supplement_work'
-            ? 'supplement'
-            : action.kind === 'ask_castor' ? 'ask' : 'reply'
+          : action.kind === 'ask_castor' ? 'ask' : 'reply'
         await this.polluxHandoff(team, agent, kind, action.content, signal)
         return
       }
@@ -463,23 +462,19 @@ export class Interactions {
     signal: AbortSignal,
   ): Promise<void> {
     if (content.trim() === '') throw new TeamError(`${kind} 需要正文内容。`, 'GEMINI_BAD_CALL')
-    if (kind === 'work' || kind === 'supplement') this.assertActiveTaskList(team)
+    if (kind === 'work') this.assertActiveTaskList(team)
     const castor = team.root.castor
     if (castor === undefined) throw new TeamError('Castor 尚未就绪。', 'GEMINI_STATE_MISSING')
     const target = SessionId(castor.childId)
     if (kind === 'work') {
       if (this.ledger.balance(team.rootId, 'pollux', 'castor', 'work') !== 0) {
-        throw new TeamError('当前已有进行中的 work。请使用 supplement_work，或等待本次 work 收口。', 'GEMINI_LEDGER_OPEN')
+        throw new TeamError(
+          '当前已有进行中的 work。追加要求或纠正方向请使用 correct_castor；发起新的 work 前需等待当前 work 收口。',
+          'GEMINI_LEDGER_OPEN',
+        )
       }
     } else {
       this.assertActive(team)
-    }
-    if (kind === 'supplement') {
-      if (this.ledger.balance(team.rootId, 'pollux', 'castor', 'work') === 0) {
-        throw new TeamError('当前没有可以补充的 work。请先发起工作。', 'GEMINI_LEDGER_NO_DEBT')
-      }
-      await this.sendText(agent, target, `Team supplement\n\n${content}`, signal)
-      return
     }
     const channel = this.handoffChannel(team.rootId, 'pollux', 'castor', 'pollux', kind)
     await this.sendText(agent, target, `Team ${kind}\n\n${content}`, signal)
@@ -621,7 +616,6 @@ export class Interactions {
       if (role !== 'pollux') throw new TeamError(`${role} cannot account ${kind}`, 'GEMINI_ROLE_MISMATCH')
       return 'work'
     }
-    if (kind === 'supplement') throw new TeamError('supplement is delivered without ledger accounting', 'GEMINI_BAD_CALL')
     if (kind === 'reply') {
       if (this.ledger.balance(rootId, from, to, 'question') <= 0) {
         throw new TeamError('当前没有需要回复的问题。', 'GEMINI_LEDGER_NO_DEBT')

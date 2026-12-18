@@ -19,7 +19,7 @@ Pollux 是用户唯一面对的 Agent。插件移除 Pollux 的通用执行工�
 
 - 任务清单：`read_task_list`、`update_task_list`
 - 与用户交互：`reply_user`、`waiting_user`
-- 与 Castor 交互：`start_work`、`supplement_work`、`ask_castor`、`reply_castor`、`correct_castor`
+- 与 Castor 交互：`start_work`、`ask_castor`、`reply_castor`、`correct_castor`
 - 团队控制：`wait_team`、`team_finish`、`team_stop`
 - 状态读取：`team_status`
 
@@ -66,7 +66,6 @@ Pollux 每次结束 turn 都应带有一个明确目的。`agent/turn-stopping` 
 - `waiting_user`
 - `wait_team`
 - `start_work`
-- `supplement_work`
 - `ask_castor`
 - `reply_castor`
 - `team_finish`

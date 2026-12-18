@@ -90,6 +90,7 @@ describe('pollux terminal contract', () => {
       teamSettled: false,
     }).map(option => option.kind)
     expect(waitingOnCastor).toContain('wait_team')
+    expect(waitingOnCastor).not.toContain('supplement_work')
 
     const noActiveTask = terminalOptions({
       teamReady: true,

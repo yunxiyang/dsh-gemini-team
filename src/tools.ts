@@ -88,12 +88,12 @@ export function installTeamTools(
       }),
       defineTool({
         name: 'correct_castor',
-        description: '向当前正在执行的 Castor 发送方向纠正。纠正会直接插入 Castor 的下一步，不结清当前 work，也不结束 Pollux 当前 turn。',
+        description: '在当前开放 work 内向 Castor 追加要求或纠正执行方向。内容会直接插入 Castor 的下一步，不结清当前 work，也不结束 Pollux 当前 turn；发送后用 wait_team 结束本轮。',
         parameters: {
           content: {
             ...text,
             required: true,
-            description: '说明 Castor 当前具体哪里偏离了目标，以及应该修正到的方向。',
+            description: '写清要追加的要求，或 Castor 当前具体哪里偏离了目标以及应该修正到的方向。',
           },
         },
         output: { schema: accepted, render: (_args, value) => json(value) },
@@ -131,14 +131,6 @@ export function installTeamTools(
         output: { schema: terminalOutput, render: terminalRender },
         execute: ({ content, display }, exec) =>
           interactions.polluxTool(exec, { kind: 'start_work', content }, display),
-      }),
-      defineTool({
-        name: 'supplement_work',
-        description: '在当前开放工作内给 Castor 追加要求并结束当前 turn。任务清单必须恰有一个 active: true。',
-        parameters: { content: { ...text, required: true }, display: text },
-        output: { schema: terminalOutput, render: terminalRender },
-        execute: ({ content, display }, exec) =>
-          interactions.polluxTool(exec, { kind: 'supplement_work', content }, display),
       }),
       defineTool({
         name: 'ask_castor',

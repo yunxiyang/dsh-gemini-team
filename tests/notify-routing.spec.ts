@@ -9,6 +9,8 @@ type UserMessage = Parameters<Agent['followup']>[0]
 function fixture(input: {
   readonly role: 'pollux' | 'castor'
   readonly waitingUser?: boolean
+  readonly activeTask?: boolean
+  readonly openWork?: boolean
 }) {
   const signal = new AbortController().signal
   const caller = {
@@ -55,10 +57,14 @@ function fixture(input: {
         sessionId: 'pollux-1',
         schemaVersion: 1,
         revision: 1,
+        activeTask: input.activeTask ?? true,
         waitingUser: input.waitingUser === true,
         castor: { childId: 'castor-1', messageId: 'ready' },
       },
     })),
+  }
+  const ledger = {
+    balance: vi.fn(() => input.openWork === false ? 0 : -1),
   }
   const store = {
     read: vi.fn(() => ({ role: input.role })),
@@ -74,7 +80,7 @@ function fixture(input: {
     ctx as never,
     store as never,
     teams as never,
-    {} as never,
+    ledger as never,
     async () => undefined,
   )
   const exec = {
@@ -86,6 +92,7 @@ function fixture(input: {
     ctx,
     exec,
     interactions,
+    ledger,
     nextStep,
     nextTurn,
     replace: target.inbox.replace,
@@ -187,7 +194,7 @@ describe('notify_pollux routing', () => {
 })
 
 describe('correct_castor routing', () => {
-  it('steers the bound Castor directly', async () => {
+  it('steers the bound Castor directly while work is open', async () => {
     const f = fixture({ role: 'pollux' })
 
     await f.interactions.correctCastor(f.exec, {
@@ -197,9 +204,25 @@ describe('correct_castor routing', () => {
     expect(f.sendMessage).toHaveBeenCalledWith(
       f.caller,
       SessionId('castor-1'),
-      [{ type: 'text', text: 'Pollux correction\n\n范围过广，停止继续探索，只回答当前现状。' }],
+      [{ type: 'text', text: 'Pollux instruction\n\n范围过广，停止继续探索，只回答当前现状。' }],
       { signal: f.signal },
     )
     expect(f.target.followup).not.toHaveBeenCalled()
+  })
+
+  it('requires an active work before steering Castor', async () => {
+    const f = fixture({ role: 'pollux', activeTask: false })
+
+    await expect(f.interactions.correctCastor(f.exec, { content: '调整方向' }))
+      .rejects.toThrow('当前没有进行中的团队工作')
+    expect(f.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('requires an open work ledger interaction before steering Castor', async () => {
+    const f = fixture({ role: 'pollux', openWork: false })
+
+    await expect(f.interactions.correctCastor(f.exec, { content: '追加要求' }))
+      .rejects.toThrow('当前没有开放的 work')
+    expect(f.sendMessage).not.toHaveBeenCalled()
   })
 })
