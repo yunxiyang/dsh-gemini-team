@@ -87,12 +87,14 @@ function fixture(input: {
     agent: caller,
     signal,
   } as ToolRunContext
+  const polluxAgent = target as unknown as Agent
   return {
     caller,
     ctx,
     exec,
     interactions,
     ledger,
+    polluxAgent,
     nextStep,
     nextTurn,
     replace: target.inbox.replace,
@@ -190,6 +192,63 @@ describe('notify_pollux routing', () => {
     expect(f.nextTurn).toHaveLength(0)
     expect(f.nextStep[0]?.content.map(block => block.type === 'text' ? block.text : '').join(''))
       .toContain('（2 条）')
+  })
+
+  it('keeps a user-triggered turn separate from notifications', async () => {
+    const f = fixture({ role: 'castor' })
+    f.interactions.classifyPolluxTurn(f.polluxAgent, 1, [{ source: { kind: 'user' } }] as never)
+
+    await f.interactions.notifyPollux(f.exec, { goal: '目标一', status: '状态一' })
+    await f.interactions.notifyPollux(f.exec, { goal: '目标二', status: '状态二' })
+
+    expect(f.target.send).not.toHaveBeenCalled()
+    expect(f.target.followup).toHaveBeenCalledOnce()
+    expect(f.nextTurn).toHaveLength(1)
+    expect(f.nextStep).toHaveLength(0)
+  })
+
+  it('steers new notifications to the next step of a notification-triggered turn', async () => {
+    const f = fixture({ role: 'castor' })
+    f.interactions.classifyPolluxTurn(f.polluxAgent, 1, [{ source: { kind: 'gemini-team-notify' } }] as never)
+
+    await f.interactions.notifyPollux(f.exec, { goal: '目标一', status: '状态一' })
+    await f.interactions.notifyPollux(f.exec, { goal: '目标二', status: '状态二' })
+
+    expect(f.target.followup).not.toHaveBeenCalled()
+    expect(f.target.send).toHaveBeenCalledTimes(1)
+    expect(f.target.send).toHaveBeenCalledWith(expect.any(Object), 'next-step', false)
+    expect(f.replace).toHaveBeenCalledOnce()
+    expect(f.nextStep).toHaveLength(1)
+    expect(f.nextStep[0]?.source.kind).toBe('gemini-team-notify')
+    if (f.nextStep[0]?.source.kind === 'gemini-team-notify') {
+      expect(f.nextStep[0].source.notifications).toEqual([
+        { goal: '目标一', status: '状态一' },
+        { goal: '目标二', status: '状态二' },
+      ])
+    }
+  })
+
+  it('returns to next-turn once user input belongs to a notification-triggered turn', async () => {
+    const f = fixture({ role: 'castor' })
+    f.interactions.classifyPolluxTurn(f.polluxAgent, 1, [{ source: { kind: 'gemini-team-notify' } }] as never)
+    f.interactions.classifyPolluxTurn(f.polluxAgent, 1, [{ source: { kind: 'user' } }] as never)
+    f.interactions.classifyPolluxTurn(f.polluxAgent, 1, [{ source: { kind: 'working-directory' } }] as never)
+
+    await f.interactions.notifyPollux(f.exec, { goal: '目标', status: '状态' })
+
+    expect(f.target.send).not.toHaveBeenCalled()
+    expect(f.target.followup).toHaveBeenCalledOnce()
+  })
+
+  it('does not let a new turn inherit the previous notification origin', async () => {
+    const f = fixture({ role: 'castor' })
+    f.interactions.classifyPolluxTurn(f.polluxAgent, 1, [{ source: { kind: 'gemini-team-notify' } }] as never)
+    f.interactions.classifyPolluxTurn(f.polluxAgent, 2, [{ source: { kind: 'working-directory' } }] as never)
+
+    await f.interactions.notifyPollux(f.exec, { goal: '目标', status: '状态' })
+
+    expect(f.target.send).not.toHaveBeenCalled()
+    expect(f.target.followup).toHaveBeenCalledOnce()
   })
 })
 

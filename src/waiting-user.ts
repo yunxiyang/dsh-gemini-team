@@ -12,6 +12,13 @@ interface SourcedMessage {
   }
 }
 
+/** Whether the current Pollux turn was started by user input or a team notification. */
+export function polluxTurnSource(messages: readonly SourcedMessage[]): 'user' | 'notification' | 'other' {
+  const user = messages.some(message => message.source.kind === 'user')
+  if (user) return 'user'
+  return messages.some(message => message.source.kind === 'gemini-team-notify') ? 'notification' : 'other'
+}
+
 export interface WaitingInput<T extends SourcedMessage> {
   readonly user: readonly T[]
   readonly deferred: readonly T[]

@@ -40,7 +40,7 @@ Castor 使用完整执行工具集，并额外安装：
 
 Castor 每次成功压缩后，会在首个实际模型请求前注入一对假的 `notify_pollux` 调用与结果，内容标明压缩成功。每个 turn 记录一次上下文基准；上下文增长达到 24K 时，全局 guard 拒绝除 `notify_pollux` 外的工具，要求总结最近一次 `notify_pollux` 工具结果之后的执行情况；首次通知以最近一次压缩成功后的边界作为起点。每次真实 `notify_pollux` 成功后重置锚点，下一次再增长 24K 会再次触发检查点。
 
-被拦截的工具调用保存在检查点中，`notify_pollux` 成功后原样返回给 Castor，用于继续原调用。`notify_pollux` 投递到 Pollux 的 `next-turn`，Pollux 运行中不插入当前 turn，空闲时直接唤醒；连续待处理的通知会合并成同一批，在同一个下一 turn 中一起交付。`correct_castor` 通过 `next-step` 直接插入 Castor 的下一步。
+被拦截的工具调用保存在检查点中，`notify_pollux` 成功后原样返回给 Castor，用于继续原调用。Pollux 正在处理由 `notify_pollux` 触发的 turn 时，新通知用 `next-step` 插入下一步，连续待处理的同源通知仍合并成同一批。用户输入触发的 turn 与空闲时收到的通知仍用 `next-turn`，收到真实用户输入后也回到 `next-turn`。`correct_castor` 通过 `next-step` 直接插入 Castor 的下一步。
 
 ## 3. 初始化与恢复
 

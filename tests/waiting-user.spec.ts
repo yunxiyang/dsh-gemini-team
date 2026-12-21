@@ -4,6 +4,7 @@ import {
   filterIgnoredSettlements,
   hasBusinessInput,
   partitionWaitingInput,
+  polluxTurnSource,
 } from '../src/waiting-user.ts'
 
 function message(kind: string, senderSessionId?: string) {
@@ -60,5 +61,12 @@ describe('waiting-user input partition', () => {
     expect(filtered).toEqual([runtime])
     expect(hasBusinessInput(filtered)).toBe(false)
     expect(hasBusinessInput([message('agent-message')])).toBe(true)
+  })
+
+  it('classifies Pollux turns from their admitted user input', () => {
+    expect(polluxTurnSource([message('gemini-team-notify')])).toBe('notification')
+    expect(polluxTurnSource([message('user')])).toBe('user')
+    expect(polluxTurnSource([message('gemini-team-notify'), message('user')])).toBe('user')
+    expect(polluxTurnSource([message('working-directory')])).toBe('other')
   })
 })

@@ -152,6 +152,7 @@ export async function apply(ctx: Context): Promise<void> {
     const firstTurn = ctx.agents.turnBoundaryOf(agent.session).lastTurn === 0
     await alignComposition(agent)
     const role = configure(agent)
+    if (role === 'pollux') interactions.classifyPolluxTurn(agent, turn, messages)
     if (role === 'castor') checkpoint.observe(agent, turn, step)
     const modelSelection = agent.model.current()
     if (messages.length > 0) {

@@ -24,6 +24,7 @@ import type { LedgerService } from './state/ledger.ts'
 import type { StateStore } from './state/store.ts'
 import type { TeamService } from './team.ts'
 import { activeTaskCount, activeTaskRule } from './task-list.ts'
+import { polluxTurnSource } from './waiting-user.ts'
 
 type Team = Awaited<ReturnType<TeamService['contextOf']>>
 type Handoff = 'work' | 'ask' | 'reply'
@@ -69,6 +70,7 @@ function requireContent(content: string, kind: PolluxTerminalKind): string {
 
 export class Interactions {
   private readonly waiting = new Set<SessionIdType>()
+  private readonly polluxTurns = new WeakMap<Agent, { readonly turn: number; readonly source: 'notification' | 'user' | 'other' }>()
   private readonly terminalDisplayPending = new Map<ToolExecution, {
     readonly agent: Agent
     readonly turn: number
@@ -134,6 +136,7 @@ export class Interactions {
       targetAgent,
       exec.agent!,
       { goal, status },
+      this.polluxTurns.get(targetAgent)?.source === 'notification',
       team.root.waitingUser === true,
     )
   }
@@ -261,6 +264,17 @@ export class Interactions {
     for (let index = 0; index < count; index += 1) {
       await this.ledger.record(SessionId(state.rootSessionId), 'user', 'pollux', 'user')
     }
+    const turn = this.ctx.agents.turnBoundaryOf(agent.session).lastTurn
+    if (turn > 0) this.polluxTurns.set(agent, { turn, source: 'user' })
+  }
+
+  classifyPolluxTurn(agent: Agent, turn: number, messages: Parameters<typeof polluxTurnSource>[0]): void {
+    const source = polluxTurnSource(messages)
+    const current = this.polluxTurns.get(agent)
+    // Later input must not hide user input or downgrade a notification-origin turn.
+    if (current?.turn === turn && current.source === 'user') return
+    if (current?.turn === turn && source === 'other') return
+    this.polluxTurns.set(agent, { turn, source })
   }
 
   async recordUserReply(agent: Agent, turn: number): Promise<void> {
@@ -536,9 +550,11 @@ export class Interactions {
     target: Agent,
     sender: Agent,
     notification: CastorNotification,
+    activeNotificationTurn: boolean,
     waitingUser: boolean,
   ): void {
-    const pending = waitingUser ? target.inbox.nextStep : target.inbox.nextTurn
+    const steer = activeNotificationTurn || waitingUser
+    const pending = steer ? target.inbox.nextStep : target.inbox.nextTurn
     const tail = pending.at(-1)
     const pendingBatch = tail !== undefined
       && tail.source.kind === 'gemini-team-notify'
@@ -556,7 +572,7 @@ export class Interactions {
       if (target.inbox.replace(pendingBatch.id, combined)) return
     }
     const message = this.notificationMessage(sender, [notification])
-    if (waitingUser) {
+    if (steer) {
       target.send(message, 'next-step', false)
       return
     }
