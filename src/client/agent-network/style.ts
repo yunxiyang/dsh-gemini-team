@@ -492,6 +492,11 @@ export const agentNetworkStyles = String.raw`
 .gemini-pollux-tasks-anchor {
   position: absolute;
   box-sizing: border-box;
+  z-index: 2;
+  pointer-events: none;
+}
+.gemini-pollux-tasks-anchor > * {
+  pointer-events: auto;
 }
 .gemini-pollux-tasks-title {
   display: flex;

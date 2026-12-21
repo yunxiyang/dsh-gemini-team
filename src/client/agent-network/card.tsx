@@ -11,14 +11,46 @@ const CARD_H = 116
 const COMPACT_H = 92
 const LEVEL_GAP = 64
 const NARROW = 620
+const TASK_LIST_GAP = 10
+const TASK_LIST_FALLBACK_HEIGHT = 220
+const TASK_LIST_COMPACT_FALLBACK_HEIGHT = 170
 
-function PolluxTaskList({ content, compact = false }: { content: string | undefined; compact?: boolean }): ReactNode {
+function hasTaskList(content: string | undefined): boolean {
+  return parsePolluxTaskList(content).length > 0
+}
+
+function PolluxTaskList({
+  content,
+  compact = false,
+  onHeightChange,
+  onEmpty,
+}: {
+  content: string | undefined
+  compact?: boolean
+  onHeightChange: (height: number) => void
+  onEmpty: () => void
+}): ReactNode {
+  const listRef = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    const list = listRef.current
+    if (list === null) {
+      onEmpty()
+      return undefined
+    }
+    const update = (): void => onHeightChange(list.getBoundingClientRect().height)
+    update()
+    if (typeof ResizeObserver !== 'function') return undefined
+    const observer = new ResizeObserver(update)
+    observer.observe(list)
+    return () => observer.disconnect()
+  }, [content, compact, onHeightChange, onEmpty])
+
   const tasks = content?.trim()
   if (!tasks) return null
   const items = parsePolluxTaskList(tasks)
   if (items.length === 0) return null
   return (
-    <section className={'gemini-pollux-tasks' + (compact ? ' gemini-pollux-tasks-compact' : '')} aria-label="Pollux 任务列表">
+    <section ref={listRef} className={'gemini-pollux-tasks' + (compact ? ' gemini-pollux-tasks-compact' : '')} aria-label="Pollux 任务列表">
       <div className="gemini-pollux-tasks-title">
         <IconWorkspaceTreeOutlineRegular size={13} />
         <span>Pollux 任务列表</span>
@@ -211,17 +243,18 @@ function narrowPathBetween(
   ].join(' ')
 }
 
-function layoutForest(forest: AgentNetworkForest, width: number, compact: boolean): NetworkLayout {
+function layoutForest(forest: AgentNetworkForest, width: number, compact: boolean, taskBoxHeight = 0): NetworkLayout {
   const cardH = compact ? COMPACT_H : CARD_H
   const narrow = width < NARROW || forest.nodes.length > 7
+  const topOffset = taskBoxHeight > 0 ? 18 + taskBoxHeight + TASK_LIST_GAP : 18
   if (narrow) {
     const cardW = Math.max(210, Math.min(330, width - 28))
     const points = forest.nodes.map((node, index) => ({
       node,
       x: width / 2,
-      y: 18 + index * (cardH + 22),
+      y: topOffset + index * (cardH + 22),
     }))
-    return { points, height: Math.max(cardH + 36, 18 + points.length * (cardH + 22)), cardW, cardH, narrow }
+    return { points, height: Math.max(cardH + 36, topOffset + points.length * (cardH + 22)), cardW, cardH, narrow }
   }
   const groups = new Map<number, AgentNetworkNode[]>()
   for (const node of forest.nodes) {
@@ -239,13 +272,13 @@ function layoutForest(forest: AgentNetworkForest, width: number, compact: boolea
       points.push({
         node,
         x: width / 2 - groupWidth / 2 + cardW / 2 + index * (cardW + gap),
-        y: 18 + depth * (cardH + LEVEL_GAP),
+        y: topOffset + depth * (cardH + LEVEL_GAP),
       })
     })
   }
   return {
     points,
-    height: Math.max(cardH + 36, 18 + (groups.size - 1) * (cardH + LEVEL_GAP) + cardH),
+    height: Math.max(cardH + 36, topOffset + (groups.size - 1) * (cardH + LEVEL_GAP) + cardH),
     cardW,
     cardH,
     narrow,
@@ -268,6 +301,7 @@ export function AgentNetworkCard({
   const [width, setWidth] = useState(0)
   const [hovered, setHovered] = useState<string | null>(null)
   const [expanded, setExpanded] = useState(false)
+  const [taskListHeight, setTaskListHeight] = useState(0)
 
   useEffect(() => {
     const stage = stageRef.current
@@ -280,19 +314,33 @@ export function AgentNetworkCard({
     return () => observer.disconnect()
   }, [])
 
-  const layout = useMemo(
-    () => forest === null || width <= 0 ? null : layoutForest(forest, width, compact),
-    [compact, forest, width],
+  const updateTaskListHeight = useMemo(
+    () => (height: number) => setTaskListHeight(previous => previous === height ? previous : height),
+    [],
   )
-  const rootPoint = layout?.points.find(point => point.node.depth === 0)
+  const clearTaskListHeight = useMemo(
+    () => () => setTaskListHeight(previous => previous === 0 ? previous : 0),
+    [],
+  )
+  const hasTasks = forest !== null && hasTaskList(forest.taskList)
+  const reservedTaskHeight = hasTasks
+    ? taskListHeight > 0
+      ? taskListHeight
+      : compact ? TASK_LIST_COMPACT_FALLBACK_HEIGHT : TASK_LIST_FALLBACK_HEIGHT
+    : 0
+  const layout = useMemo(
+    () => forest === null || width <= 0 ? null : layoutForest(forest, width, compact, reservedTaskHeight),
+    [compact, forest, reservedTaskHeight, width],
+  )
+  const rootPoint = layout?.points.find(point => point.node.id === forest?.nodes[0]?.id)
   const rootWidth = rootPoint === undefined || layout === null
     ? 0
     : Math.max(layout.cardW, Math.min(width - 16, 330))
-  const rootStyle: CSSProperties | undefined = rootPoint === undefined || layout === null
+  const rootStyle: CSSProperties | undefined = rootPoint === undefined || layout === null || !hasTasks
     ? undefined
     : {
         left: Math.max(8, Math.min(width - rootWidth - 8, rootPoint.x - rootWidth / 2)),
-        top: rootPoint.y + layout.cardH + 10,
+        top: Math.max(8, rootPoint.y - reservedTaskHeight - TASK_LIST_GAP),
         width: rootWidth,
       }
   const focus = hovered ?? selectedId ?? null
@@ -411,7 +459,14 @@ export function AgentNetworkCard({
             ))}
             {rootStyle === undefined ? null : (
               <div className="gemini-pollux-tasks-anchor" style={rootStyle}>
-                <PolluxTaskList content={forest.taskList} compact={compact} />
+                {hasTasks ? (
+                  <PolluxTaskList
+                    content={forest.taskList}
+                    compact={compact}
+                    onHeightChange={updateTaskListHeight}
+                    onEmpty={clearTaskListHeight}
+                  />
+                ) : null}
               </div>
             )}
           </div>
