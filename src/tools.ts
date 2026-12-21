@@ -14,7 +14,6 @@ const notifyOutput = {
   type: 'object',
   additionalProperties: false,
   properties: {
-    accepted: { type: 'boolean', required: true },
     interrupted: {
       type: 'array',
       required: true,
@@ -30,7 +29,6 @@ const notifyOutput = {
   },
 } as const
 const notifyRender = (_args: unknown, value: {
-  accepted: boolean
   interrupted: readonly { name: string; arguments: string }[]
 }) => [{
   type: 'text' as const,
@@ -183,17 +181,17 @@ export function installTeamTools(
       }),
       defineTool({
         name: 'notify_pollux',
-        description: '向 Pollux 发送一条中间通知，总结上一次 notify_pollux 工具调用之后到这次调用之前的执行情况。该通知不结清当前 work，也不改变任务状态。',
+        description: '向 Pollux 发送中间的阶段汇报，不结清当前 work，也不改变任务状态。',
         parameters: {
           goal: {
             ...text,
             required: true,
-            description: '自上一次 notify_pollux 调用之后，这段时间原本要完成什么。',
+            description: '自最近一次 notify_pollux 工具结果之后，这段时间原本要完成什么。',
           },
           status: {
             ...text,
             required: true,
-            description: '这段时间实际得到的结果、完成程度和限制，只写已经发生的结果，不写后续计划。',
+            description: '这段时间实际完成了什么、还剩什么，以及仍存在的限制。',
           },
         },
         output: { schema: notifyOutput, render: notifyRender },
@@ -204,7 +202,7 @@ export function installTeamTools(
           }))
           await interactions.notifyPollux(exec, args)
           checkpoint.consume(exec.agent)
-          return { accepted: true as const, interrupted }
+          return { interrupted }
         },
       }),
       defineTool({

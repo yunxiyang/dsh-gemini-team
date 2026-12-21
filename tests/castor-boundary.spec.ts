@@ -111,37 +111,23 @@ function boundaryEvents(session: Session) {
 }
 
 describe('Castor notify boundary', () => {
-  it('injects one fake notify_pollux call pair at Castor startup', async () => {
+  it('does not inject a boundary before the first request', async () => {
     const f = fixture()
     openStep(f.session, 1, 1)
 
     await f.runRequest(1, 1)
 
-    const surface = f.session.snapshotEvents().filter(event => event.surfaceOp !== undefined)
-    expect(surface.map(event => event.type)).toEqual([
-      'system/message',
-      'assistant/message',
-      'tool/result',
-    ])
-    const events = boundaryEvents(f.session)
-    expect(events.map(event => event.type)).toEqual(['assistant/message', 'tool/call', 'tool/result'])
-    const assistant = events[0]
-    if (assistant?.type !== 'assistant/message') throw new Error('missing boundary assistant message')
-    expect(assistant.data.message.content).toContainEqual(expect.objectContaining({
-      type: 'tool-call',
-      name: 'notify_pollux',
-    }))
-    expect(f.session.deriveMessages().map(message => message.role)).toEqual(['system', 'assistant', 'tool'])
-    expect(f.resetAnchor).toHaveBeenCalledWith(f.agent)
-    expect(f.logger.info).toHaveBeenCalledWith(expect.stringContaining('injected notify_pollux boundary'))
-    expect(f.assemble).toHaveBeenCalledTimes(1)
-    expect(f.systemUpdates).toHaveBeenCalledWith(false)
+    expect(boundaryEvents(f.session)).toHaveLength(0)
+    expect(f.session.deriveMessages()).toEqual([])
+    expect(f.resetAnchor).not.toHaveBeenCalled()
+    expect(f.logger.info).not.toHaveBeenCalled()
+    expect(f.assemble).not.toHaveBeenCalled()
 
     await f.runRequest(1, 1)
-    expect(boundaryEvents(f.session)).toHaveLength(3)
+    expect(boundaryEvents(f.session)).toHaveLength(0)
   })
 
-  it('injects a new boundary after a successful compaction and not after a failed one', async () => {
+  it('injects a boundary only after successful compaction', async () => {
     const f = fixture()
     openStep(f.session, 1, 1)
     await f.runRequest(1, 1)
@@ -153,7 +139,7 @@ describe('Castor notify boundary', () => {
     })
     openStep(f.session, 2, 1)
     await f.runRequest(2, 1)
-    expect(boundaryEvents(f.session)).toHaveLength(3)
+    expect(boundaryEvents(f.session)).toHaveLength(0)
     closeStep(f.session, 2, 1)
 
     f.emitEvent({
@@ -162,8 +148,20 @@ describe('Castor notify boundary', () => {
     })
     openStep(f.session, 3, 1)
     await f.runRequest(3, 1)
-    expect(boundaryEvents(f.session)).toHaveLength(6)
-    expect(f.resetAnchor).toHaveBeenCalledTimes(2)
+    expect(boundaryEvents(f.session)).toHaveLength(3)
+    const events = boundaryEvents(f.session)
+    const assistant = events[0]
+    if (assistant?.type !== 'assistant/message') throw new Error('missing compaction boundary assistant message')
+    expect(assistant.data.message.content).toContainEqual(expect.objectContaining({
+      type: 'tool-call',
+      name: 'notify_pollux',
+      arguments: JSON.stringify({ goal: '压缩成功', status: '压缩成功' }),
+    }))
+    const result = events[2]
+    expect(result?.type).toBe('tool/result')
+    if (result?.type !== 'tool/result') throw new Error('missing compaction boundary tool result')
+    expect(result.data.message.content).toEqual([{ type: 'text', text: '压缩成功' }])
+    expect(f.resetAnchor).toHaveBeenCalledTimes(1)
     expect(f.assemble).toHaveBeenCalledTimes(1)
   })
 })

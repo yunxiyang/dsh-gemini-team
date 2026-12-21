@@ -86,6 +86,6 @@ export class ContextCheckpoint {
       name: execution.name,
       arguments: execution.arguments,
     })
-    return '上下文增长已达到检查点。先调用 notify_pollux(goal, status)，总结上一次 notify_pollux 调用之后到当前调用之前的执行情况；本次被拦截的工具调用会在汇报后继续。'
+    return '上下文增长已达到检查点。先调用 notify_pollux，总结最近一次 notify_pollux 工具结果之后的执行情况。goal 写这段原本要完成什么，status 写实际完成了什么、还剩什么和有哪些限制；本次被拦截的工具调用会在汇报后继续。'
   }
 }

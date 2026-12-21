@@ -7,11 +7,12 @@ import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import type { ContextCheckpoint } from './context-checkpoint.ts'
 
 const BOUNDARY_TOOL = 'notify_pollux'
-const BOUNDARY_ARGS = JSON.stringify({
-  goal: '上下文边界',
-  status: '从这里之后开始下一次总结',
-})
-const BOUNDARY_RESULT = '上下文边界。从这里开始留出下一次 notify_pollux 的总结范围。'
+function boundaryArguments(reason: '压缩成功'): string {
+  return JSON.stringify({
+    goal: reason,
+    status: reason,
+  })
+}
 
 export class CastorBoundary {
   private readonly pending = new WeakSet<Agent>()
@@ -22,7 +23,6 @@ export class CastorBoundary {
   ) {}
 
   install(agent: Agent): () => void {
-    this.pending.add(agent)
     const stopCompaction = agent.ctx.on('session/event', (session, event) => {
       if (session !== agent.session
         || event.type !== 'compaction/end'
@@ -64,19 +64,21 @@ export class CastorBoundary {
     }
     await this.commitSystemHead(agent, turn, step, signal)
 
+    const reason = '压缩成功'
+    const args = boundaryArguments(reason)
     const callId = ToolCallId(`gemini-team-boundary-${randomUUID()}`)
     const assistant = createAssistantMessage({
       content: [{
         type: 'tool-call',
         id: callId,
         name: BOUNDARY_TOOL,
-        arguments: BOUNDARY_ARGS,
+        arguments: args,
       }],
       source: { provider, model },
     })
     const result = createToolResultMessage({
       callId,
-      content: [{ type: 'text', text: BOUNDARY_RESULT }],
+      content: [{ type: 'text', text: reason }],
       isError: false,
     })
 
@@ -91,7 +93,7 @@ export class CastorBoundary {
       step,
       callId,
       name: BOUNDARY_TOOL,
-      arguments: BOUNDARY_ARGS,
+      arguments: args,
     })
     agent.session.append('tool/result', {
       turn,
@@ -104,7 +106,7 @@ export class CastorBoundary {
 
     this.pending.delete(agent)
     this.checkpoint.resetAnchor(agent)
-    this.ctx.logger.info(`gemini-team injected notify_pollux boundary: session=${agent.id} turn=${turn} step=${step}`)
+    this.ctx.logger.info(`gemini-team injected notify_pollux boundary: session=${agent.id} turn=${turn} step=${step} reason=${reason}`)
   }
 
   private async commitSystemHead(

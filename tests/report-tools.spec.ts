@@ -37,7 +37,7 @@ describe('two-agent tool boundaries', () => {
     expect(names).toContain('report_pollux_failure')
     expect(names).toContain('run_checks')
     const notify = castorTools.find(tool => tool.name === 'notify_pollux')
-    expect(notify?.description).toContain('上一次 notify_pollux')
+    expect(notify?.description).toContain('阶段汇报')
     expect(notify?.description).not.toContain('step')
   })
 
@@ -65,7 +65,7 @@ describe('two-agent tool boundaries', () => {
     expect(roleInstructions.pollux).not.toContain('一个 step')
     expect(roleInstructions.castor).toContain('report_pollux_result')
     expect(roleInstructions.castor).toContain('notify_pollux')
-    expect(roleInstructions.castor).toContain('上一次 notify_pollux')
+    expect(roleInstructions.castor).toContain('最近一次 notify_pollux 工具结果')
     expect(roleInstructions.castor).toContain('correct_castor')
     expect(roleInstructions.castor).not.toContain('supplement_work')
     expect(roleInstructions.castor).not.toContain('supplement 和')
@@ -109,12 +109,43 @@ describe('two-agent tool boundaries', () => {
     expect(notifyPollux).toHaveBeenCalledWith(expect.anything(), args)
     expect(consume).toHaveBeenCalledWith(agent)
     expect(value).toEqual({
-      accepted: true,
       interrupted: [{ name: 'bash', arguments: '{"command":"pwd"}' }],
     })
     expect(tool.output.render(args, value as never)).toEqual([{
       type: 'text',
       text: '已通知 Pollux。\n继续执行被拦截的工具调用：\nbash({"command":"pwd"})',
+    }])
+  })
+
+  it('returns only the notification status when no tool call was interrupted', async () => {
+    const tools: ToolDefinition[] = []
+    const agent = {
+      ctx: {
+        tools: {
+          register(tool: ToolDefinition) {
+            tools.push(tool)
+            return () => undefined
+          },
+        },
+      },
+    } as unknown as Agent
+    const notifyPollux = vi.fn(async () => undefined)
+    const checkpoint = {
+      interruptedOf: () => [],
+      consume: vi.fn(),
+    } as unknown as ContextCheckpoint
+    installTeamTools(agent, 'castor', { notifyPollux } as unknown as Interactions, checkpoint)
+    const tool = tools.find(candidate => candidate.name === 'notify_pollux')!
+    const args = { goal: '检查结果', status: '已读取文件' }
+    const value = await tool.execute(args, {
+      agent,
+      signal: new AbortController().signal,
+    } as never)
+
+    expect(value).toEqual({ interrupted: [] })
+    expect(tool.output.render(args, value as never)).toEqual([{
+      type: 'text',
+      text: '已通知 Pollux。',
     }])
   })
 })
