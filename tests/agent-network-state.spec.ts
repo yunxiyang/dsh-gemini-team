@@ -5,6 +5,7 @@ import {
   type AgentNetworkForest,
 } from '../src/client/agent-network/model.ts'
 import { sessionStatusOf } from '../src/client/agent-network/status.ts'
+import { parsePolluxTaskList } from '../src/client/agent-network/task-list.ts'
 
 function forest(): AgentNetworkForest {
   return {
@@ -76,5 +77,33 @@ describe('agent network working state', () => {
     }, 'pollux')
 
     expect(snapshot?.nodes.map(node => node.label)).toEqual(['pollux', 'castor'])
+  })
+
+  it('shows the Pollux task list without adding it to any node', () => {
+    const current = forest()
+    const next = applyAgentNetworkState(current, {
+      activeTask: true,
+      waitingUser: false,
+      taskList: 'tasks',
+      entries: [],
+      agents: {},
+    })
+    expect(next?.taskList).toBe('tasks')
+    expect(next?.nodes).toEqual(current.nodes)
+  })
+
+  it('parses structured task titles, notes, and active state', () => {
+    expect(parsePolluxTaskList(JSON.stringify([
+      { title: '当前任务', note: '正在推进', active: true },
+      { title: '后续任务', note: '等当前任务结束', active: false },
+    ]))).toEqual([
+      { title: '当前任务', note: '正在推进', active: true },
+      { title: '后续任务', note: '等当前任务结束', active: false },
+    ])
+    expect(parsePolluxTaskList('```json\n[{"title":"当前任务","note":"逐项核对","active":true}]\n```'))
+      .toEqual([{ title: '当前任务', note: '逐项核对', active: true }])
+    expect(parsePolluxTaskList('- title: 当前任务\n  note: 正在推进\n  active: true'))
+      .toEqual([{ title: '当前任务', note: '正在推进', active: true }])
+    expect(parsePolluxTaskList('free text')).toEqual([])
   })
 })

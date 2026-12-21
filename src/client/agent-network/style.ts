@@ -469,6 +469,89 @@ export const agentNetworkStyles = String.raw`
 .gemini-card-unframed.gemini-network-waiting {
   background: linear-gradient(180deg, color-mix(in srgb, #8d68d8 8%, transparent), transparent 38%);
 }
+.gemini-pollux-tasks {
+  box-sizing: border-box;
+  flex: none;
+  max-height: 280px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 12px 11px;
+  overflow: auto;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font-size: 11px;
+  line-height: 1.5;
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--color-neutral-500) 12%, transparent);
+}
+.gemini-pollux-tasks-compact {
+  max-height: 218px;
+  padding: 7px 10px 8px;
+}
+.gemini-pollux-tasks-anchor {
+  position: absolute;
+  box-sizing: border-box;
+}
+.gemini-pollux-tasks-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 7px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.gemini-pollux-tasks-count {
+  margin-left: auto;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.gemini-pollux-tasks-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.gemini-pollux-task {
+  min-width: 0;
+  padding: 6px 9px;
+  border-left: 2px solid var(--dsw-alias-border-l1);
+  border-radius: 0 5px 5px 0;
+  background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 90%, transparent);
+  color: var(--dsw-alias-label-secondary);
+}
+.gemini-pollux-task-active {
+  border-left-color: #4f7cff;
+  background: color-mix(in srgb, #4f7cff 12%, var(--dsw-alias-bg-layer-1));
+  color: var(--dsw-alias-label-primary);
+}
+.gemini-pollux-task-title {
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+.gemini-pollux-task-note {
+  margin-top: 3px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+.gemini-pollux-task-active .gemini-pollux-task-title {
+  color: #3167e8;
+}
+.gemini-pollux-task-active .gemini-pollux-task-note {
+  color: color-mix(in srgb, var(--dsw-alias-label-primary) 80%, transparent);
+}
 .gemini-card-unframed .gemini-stage {
   flex: 1 1 auto;
   min-height: 0;

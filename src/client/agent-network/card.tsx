@@ -5,11 +5,40 @@ import type { AgentNetworkForest, AgentNetworkLiveState, AgentNetworkNode } from
 import { agentNetworkFromSnapshot, applyAgentNetworkState, compactDuration, compactNumber, initialsOf } from './model.ts'
 import { useAgentNetworkLiveState } from './live-state.ts'
 import { CastorModelPicker } from './castor-model.tsx'
+import { parsePolluxTaskList } from './task-list.ts'
 
 const CARD_H = 116
 const COMPACT_H = 92
 const LEVEL_GAP = 64
 const NARROW = 620
+
+function PolluxTaskList({ content, compact = false }: { content: string | undefined; compact?: boolean }): ReactNode {
+  const tasks = content?.trim()
+  if (!tasks) return null
+  const items = parsePolluxTaskList(tasks)
+  if (items.length === 0) return null
+  return (
+    <section className={'gemini-pollux-tasks' + (compact ? ' gemini-pollux-tasks-compact' : '')} aria-label="Pollux 任务列表">
+      <div className="gemini-pollux-tasks-title">
+        <IconWorkspaceTreeOutlineRegular size={13} />
+        <span>Pollux 任务列表</span>
+        <span className="gemini-pollux-tasks-count">{items.length}</span>
+      </div>
+      <div className="gemini-pollux-tasks-body">
+        {items.map((task, index) => (
+          <div
+            className={'gemini-pollux-task' + (task.active ? ' gemini-pollux-task-active' : '')}
+            aria-current={task.active ? 'true' : undefined}
+            key={`${index}:${task.title}`}
+          >
+            <div className="gemini-pollux-task-title">{task.title}</div>
+            {task.note === undefined ? null : <div className="gemini-pollux-task-note">{task.note}</div>}
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}
 
 interface SnapshotFace {
   getSnapshot(): unknown
@@ -255,6 +284,17 @@ export function AgentNetworkCard({
     () => forest === null || width <= 0 ? null : layoutForest(forest, width, compact),
     [compact, forest, width],
   )
+  const rootPoint = layout?.points.find(point => point.node.depth === 0)
+  const rootWidth = rootPoint === undefined || layout === null
+    ? 0
+    : Math.max(layout.cardW, Math.min(width - 16, 330))
+  const rootStyle: CSSProperties | undefined = rootPoint === undefined || layout === null
+    ? undefined
+    : {
+        left: Math.max(8, Math.min(width - rootWidth - 8, rootPoint.x - rootWidth / 2)),
+        top: rootPoint.y + layout.cardH + 10,
+        width: rootWidth,
+      }
   const focus = hovered ?? selectedId ?? null
   const nodeById = useMemo(() => new Map((forest?.nodes ?? []).map(node => [node.id, node])), [forest])
   const linked = useMemo(() => {
@@ -369,6 +409,11 @@ export function AgentNetworkCard({
                 onOpen={onOpen}
               />
             ))}
+            {rootStyle === undefined ? null : (
+              <div className="gemini-pollux-tasks-anchor" style={rootStyle}>
+                <PolluxTaskList content={forest.taskList} compact={compact} />
+              </div>
+            )}
           </div>
         )}
       </div>
