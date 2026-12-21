@@ -25,6 +25,25 @@ export interface LlmReply {
   }
 }
 
+export interface MemoryExtractionSegment {
+  readonly text: string
+  readonly refs: readonly string[]
+}
+
+const MEMORY_EXTRACTION_PROMPT = `你是 Pollux 记忆详情提取器。
+
+输入包含一个问题和当前片已经准备好的记忆参考点，以及该片可用于提取的原始内容。记忆编号（例如 S1M12）只是参考点，用来判断相关内容的位置。你需要根据问题，在当前片内容中找到真正相关的原始细节并原样提取。
+
+要求：
+- 只提取与问题直接相关的内容。
+- 直接保留原始内容，不摘要、不改写、不补全、不推断。
+- 输出连续原文段；每段后附上对应的记忆编号。
+- 不输出分析、解释或建议。
+- 如果没有找到相关内容，输出空的 segments 数组。
+
+只输出 JSON，不要 Markdown 代码块，不要解释：
+{"segments":[{"text":"原始连续内容","refs":["S1M2","S1M3"]}]}`
+
 const SUMMARY_PROMPT = `你是Pollux上下文的第一阶段压缩器。
 
 输入是一段按原始 Session log 顺序排列的高密度工作记录。你只负责理解这一段并提炼候选记忆；你不掌握历史，也不负责判断候选记忆是否与历史重复、冲突或应该放在哪个最终位置。后续合并阶段会完成这些判断。
@@ -199,4 +218,54 @@ export function mergePrompt(history: readonly MemoryRow[], facts: readonly (Memo
     `来源: ${row.sourceRef}`,
   ].join('\n')).join('\n\n')
   return `${MERGE_PROMPT}\n\nHISTORY:\n${historyText}\n\nNEW:\n${newText}`
+}
+
+export function memoryExtractionPrompt(input: {
+  readonly question: string
+  readonly sliceNumber: number
+  readonly memoryText: string
+  readonly sourceText: string
+}): string {
+  return `${MEMORY_EXTRACTION_PROMPT}
+
+问题：
+${input.question}
+
+当前片：S${String(input.sliceNumber)}
+
+当前片记忆参考点：
+${input.memoryText}
+
+当前片原始内容：
+${input.sourceText}`
+}
+
+export function parseMemoryExtraction(raw: string, sliceNumber: number): MemoryExtractionSegment[] {
+  const start = raw.indexOf('{')
+  const end = raw.lastIndexOf('}')
+  if (start < 0 || end <= start) throw new Error('memory extraction response contains no JSON object')
+  const parsed: unknown = JSON.parse(raw.slice(start, end + 1))
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('memory extraction response JSON must be an object')
+  }
+  const record = parsed as Record<string, unknown>
+  if (!Array.isArray(record.segments)) throw new Error('memory extraction response has no segments array')
+  const allowed = new RegExp(`^S${String(sliceNumber)}M\\d+$`, 'u')
+  return record.segments.map((value, index) => {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error(`memory extraction segment ${index} must be an object`)
+    }
+    const segment = value as Record<string, unknown>
+    if (typeof segment.text !== 'string' || segment.text.trim() === '') {
+      throw new Error(`memory extraction segment ${index} has no text`)
+    }
+    if (!Array.isArray(segment.refs) || segment.refs.length === 0
+      || segment.refs.some(ref => typeof ref !== 'string' || !allowed.test(ref))) {
+      throw new Error(`memory extraction segment ${index} has invalid references`)
+    }
+    return {
+      text: segment.text.trim(),
+      refs: [...new Set(segment.refs as string[])],
+    }
+  })
 }
