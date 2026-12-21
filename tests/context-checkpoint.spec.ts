@@ -75,16 +75,22 @@ describe('Castor context checkpoint', () => {
     expect(f.checkpoint.pendingOf(f.agent)).toBe(true)
   })
 
-  it('reanchors on a new Castor turn', () => {
+  it('keeps the checkpoint anchor across Castor turns', () => {
     const f = fixture()
     f.setTokens(5_000)
     f.checkpoint.observe(f.agent, 1, 1)
     f.setTokens(5_000 + CONTEXT_GROWTH_LIMIT)
     f.checkpoint.observe(f.agent, 1, 2)
+    expect(f.checkpoint.pendingOf(f.agent)).toBe(true)
     f.checkpoint.consume(f.agent)
+    f.setTokens(5_000 + CONTEXT_GROWTH_LIMIT)
+    f.checkpoint.observe(f.agent, 1, 3)
 
+    f.setTokens(5_000 + CONTEXT_GROWTH_LIMIT * 2 - 1)
     f.checkpoint.observe(f.agent, 2, 1)
-    f.setTokens(5_000 + CONTEXT_GROWTH_LIMIT * 2)
+    expect(f.checkpoint.pendingOf(f.agent)).toBe(false)
+
+    f.setTokens(5_000 + CONTEXT_GROWTH_LIMIT * 2 + 1)
     f.checkpoint.observe(f.agent, 2, 2)
     expect(f.checkpoint.pendingOf(f.agent)).toBe(true)
   })

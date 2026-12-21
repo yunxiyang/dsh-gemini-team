@@ -11,7 +11,6 @@ export interface InterruptedToolCall {
 }
 
 interface CheckpointState {
-  readonly turn: number
   anchorTokens: number
   pending: boolean
   reanchor: boolean
@@ -30,9 +29,8 @@ export class ContextCheckpoint {
   observe(agent: Agent, turn: number, step: number): void {
     const totalTokens = this.ctx.tokenMeter.measure(agent.session).totalTokens
     const previous = this.states.get(agent)
-    if (previous === undefined || previous.turn !== turn) {
+    if (previous === undefined) {
       this.states.set(agent, {
-        turn,
         anchorTokens: totalTokens,
         pending: false,
         reanchor: false,
@@ -46,7 +44,7 @@ export class ContextCheckpoint {
       previous.reanchor = false
       return
     }
-    if (previous.pending || step <= 1) return
+    if (previous.pending) return
     if (totalTokens - previous.anchorTokens < CONTEXT_GROWTH_LIMIT) return
     previous.pending = true
   }
