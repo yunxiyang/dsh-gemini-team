@@ -448,7 +448,7 @@ describe('pollux memory store', () => {
       sourceThroughStep: 1,
     })
 
-    expect(rendered).toMatchObject({ factCount: 1, text: '- Pollux压缩已经进入接入阶段\n' })
+    expect(rendered).toMatchObject({ factCount: 1, text: '- S1M1 Pollux压缩已经进入接入阶段\n' })
     expect(store.sessionState()).toMatchObject({
       sourceThroughSeq: 2,
       checkpointCompactionId: 'compaction-1',
@@ -478,8 +478,8 @@ describe('pollux memory store', () => {
     for (const [index, statement] of statements.entries()) {
       addMemoryFact(store, snapshot, 'attempt-full', index, statement)
     }
-    const totalTokens = statements.reduce((total, statement) => (
-      total + memoryLineTokens(statement)
+    const totalTokens = statements.reduce((total, statement, index) => (
+      total + memoryLineTokens(`S1M${index + 1} ${statement}`)
     ), 0)
 
     const rendered = store.renderSnapshot(snapshot.snapshotId, totalTokens * 2 + 2)
@@ -487,7 +487,7 @@ describe('pollux memory store', () => {
     expect(rendered).toMatchObject({
       tokenCount: totalTokens,
       factCount: 4,
-      text: statements.map(statement => `- ${statement}\n`).join(''),
+      text: statements.map((statement, index) => `- S1M${index + 1} ${statement}\n`).join(''),
     })
     expect(store.snapshotHistory(snapshot.snapshotId)).toHaveLength(4)
     store.close()
@@ -510,16 +510,16 @@ describe('pollux memory store', () => {
     for (const [index, statement] of statements.entries()) {
       addMemoryFact(store, snapshot, 'attempt-trim', index, statement)
     }
-    const totalTokens = statements.reduce((total, statement) => (
-      total + memoryLineTokens(statement)
+    const totalTokens = statements.reduce((total, statement, index) => (
+      total + memoryLineTokens(`S1M${index + 1} ${statement}`)
     ), 0)
 
     const rendered = store.renderSnapshot(snapshot.snapshotId, totalTokens * 2)
 
     expect(rendered).toMatchObject({
-      tokenCount: memoryLineTokens(statements[2]!) + memoryLineTokens(statements[3]!),
+      tokenCount: memoryLineTokens(`S1M3 ${statements[2]!}`) + memoryLineTokens(`S1M4 ${statements[3]!}`),
       factCount: 2,
-      text: statements.slice(2).map(statement => `- ${statement}\n`).join(''),
+      text: statements.slice(2).map((statement, index) => `- S1M${index + 3} ${statement}\n`).join(''),
     })
     expect(store.snapshotHistory(snapshot.snapshotId)).toHaveLength(4)
     const db = new DatabaseSync(store.path)

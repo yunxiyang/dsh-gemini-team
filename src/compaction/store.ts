@@ -7,7 +7,7 @@ import type { SessionSeq } from '@deepseek-ai/dsh-session'
 import type { SummaryFact, MergeResult } from './prompts.ts'
 import type { SourceEntry, SourceSegment } from './source.ts'
 
-const SCHEMA_VERSION = 2
+const SCHEMA_VERSION = 3
 
 export interface SessionStateRow {
   readonly sourceThroughSeq: number | null
@@ -30,6 +30,7 @@ export interface MemoryRow {
 
 export interface SnapshotRow {
   readonly snapshotId: string
+  readonly sliceNumber: number
   readonly sessionId: string
   readonly attemptKey: string
   readonly status: string
@@ -92,6 +93,7 @@ function rowSnapshot(value: unknown): SnapshotRow | null {
   }
   return {
     snapshotId: row.snapshot_id,
+    sliceNumber: numberOrNull(row.slice_number) ?? 0,
     sessionId: row.session_id,
     attemptKey: row.attempt_key,
     status: row.status,
@@ -178,6 +180,7 @@ export class PolluxMemoryStore {
       );
       CREATE TABLE IF NOT EXISTS snapshot (
         snapshot_id TEXT PRIMARY KEY,
+        slice_number INTEGER,
         session_id TEXT NOT NULL,
         attempt_key TEXT NOT NULL,
         status TEXT NOT NULL,
@@ -249,6 +252,7 @@ export class PolluxMemoryStore {
     `)
     this.ensureColumn('memory_event', 'window_index', 'INTEGER NOT NULL DEFAULT 0')
     this.ensureColumn('compaction_run', 'window_index', 'INTEGER')
+    this.ensureColumn('snapshot', 'slice_number', 'INTEGER')
     this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
     this.db.prepare(`
       INSERT INTO session_state (session_id, updated_at)
@@ -261,7 +265,7 @@ export class PolluxMemoryStore {
     this.db.close()
   }
 
-  private ensureColumn(table: 'memory_event' | 'compaction_run', name: string, definition: string): void {
+  private ensureColumn(table: 'memory_event' | 'compaction_run' | 'snapshot', name: string, definition: string): void {
     const columns = this.db.prepare(`PRAGMA table_info(${table})`).all()
     const present = columns.some(value => {
       if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
@@ -291,7 +295,7 @@ export class PolluxMemoryStore {
     this.db.exec('BEGIN IMMEDIATE')
     try {
       const exact = rowSnapshot(this.db.prepare(`
-        SELECT snapshot_id, session_id, attempt_key, status, compaction_id,
+        SELECT snapshot_id, slice_number, session_id, attempt_key, status, compaction_id,
                source_start_seq, source_through_seq, surface_start_seq, surface_end_seq,
                rendered_text, token_count, fact_count
         FROM snapshot
@@ -314,14 +318,22 @@ export class PolluxMemoryStore {
       const state = this.sessionState()
       const snapshotId = randomUUID()
       const at = now()
+      const nextSlice = this.db.prepare(`
+        SELECT MAX(slice_number) AS slice_number FROM snapshot WHERE session_id = ?
+      `).get(this.sessionId)
+      const maxSlice = nextSlice !== null && typeof nextSlice === 'object' && !Array.isArray(nextSlice)
+        ? numberOrNull((nextSlice as Record<string, unknown>).slice_number) ?? 0
+        : 0
+      const sliceNumber = maxSlice + 1
       this.db.prepare(`
         INSERT INTO snapshot (
-          snapshot_id, session_id, attempt_key, status,
+          snapshot_id, slice_number, session_id, attempt_key, status,
           source_start_seq, source_through_seq, surface_start_seq, surface_end_seq,
           created_at, updated_at
-        ) VALUES (?, ?, ?, 'staged', ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, 'staged', ?, ?, ?, ?, ?, ?)
       `).run(
         snapshotId,
+        sliceNumber,
         this.sessionId,
         input.attemptKey,
         input.sourceStartSeq,
@@ -349,7 +361,7 @@ export class PolluxMemoryStore {
 
   private snapshotById(snapshotId: string): SnapshotRow | null {
     return rowSnapshot(this.db.prepare(`
-      SELECT snapshot_id, session_id, attempt_key, status, compaction_id,
+      SELECT snapshot_id, slice_number, session_id, attempt_key, status, compaction_id,
              source_start_seq, source_through_seq, surface_start_seq, surface_end_seq,
              rendered_text, token_count, fact_count
       FROM snapshot
@@ -701,6 +713,10 @@ export class PolluxMemoryStore {
     if (!Number.isSafeInteger(maxTokens) || maxTokens <= 0) {
       throw new Error(`pollux memory snapshot maxTokens must be a positive integer, got ${String(maxTokens)}`)
     }
+    const snapshot = this.snapshotById(snapshotId)
+    if (snapshot === null) throw new Error(`pollux memory snapshot ${snapshotId} is unavailable`)
+    const sliceNumber = this.ensureSliceNumber(snapshot)
+    const memberNumbers = this.memberNumbers(snapshotId)
     const rows = this.db.prepare(`
       SELECT e.event_key, e.statement, e.source_ref, e.event_time,
              e.source_seq, e.turn, e.step
@@ -708,9 +724,12 @@ export class PolluxMemoryStore {
       JOIN snapshot_fact m ON m.event_key = e.event_key
       WHERE m.snapshot_id = ?
       ORDER BY e.event_time DESC, e.source_seq DESC
-    `).all(snapshotId).map(rowMemory)
+    `).all(snapshotId).map(rowMemory).map(row => ({
+      ...row,
+      memberNumber: memberNumbers.get(row.eventKey),
+    }))
     const lines = rows.map(row => {
-      const line = `- ${row.statement}\n`
+      const line = `- S${String(sliceNumber)}M${String(row.memberNumber)} ${row.statement}\n`
       return { ...row, line, lineTokens: tokensOf(line) }
     })
     const totalTokens = lines.reduce((total, row) => total + row.lineTokens, 0)
@@ -733,6 +752,58 @@ export class PolluxMemoryStore {
       WHERE snapshot_id = ?
     `).run(text, tokenCount, kept.length, now(), snapshotId)
     return { text, tokenCount, factCount: kept.length }
+  }
+
+  private ensureSliceNumber(snapshot: SnapshotRow): number {
+    if (snapshot.sliceNumber > 0) return snapshot.sliceNumber
+    const max = this.db.prepare(`
+      SELECT MAX(slice_number) AS slice_number FROM snapshot WHERE session_id = ?
+    `).get(this.sessionId)
+    const existing = max !== null && typeof max === 'object' && !Array.isArray(max)
+      ? numberOrNull((max as Record<string, unknown>).slice_number) ?? 0
+      : 0
+    if (existing > 0) {
+      const unnumbered = this.db.prepare(`
+        SELECT snapshot_id FROM snapshot
+        WHERE session_id = ? AND (slice_number IS NULL OR slice_number <= 0)
+        ORDER BY created_at ASC, snapshot_id ASC
+      `).all(this.sessionId) as Array<Record<string, unknown>>
+      const assigned = unnumbered.findIndex(row => row.snapshot_id === snapshot.snapshotId)
+      if (assigned !== -1) {
+        const slice = existing + assigned + 1
+        this.db.prepare(`
+          UPDATE snapshot SET slice_number = ?, updated_at = ? WHERE snapshot_id = ?
+        `).run(slice, now(), snapshot.snapshotId)
+        return slice
+      }
+    }
+    const rows = this.db.prepare(`
+      SELECT snapshot_id, slice_number FROM snapshot
+      WHERE session_id = ?
+      ORDER BY created_at ASC, snapshot_id ASC
+    `).all(this.sessionId) as Array<Record<string, unknown>>
+    let slice = 0
+    for (const row of rows) {
+      slice += 1
+      if (row.snapshot_id === snapshot.snapshotId) {
+        this.db.prepare(`
+          UPDATE snapshot SET slice_number = ?, updated_at = ? WHERE snapshot_id = ?
+        `).run(slice, now(), snapshot.snapshotId)
+        return slice
+      }
+    }
+    throw new Error(`pollux memory snapshot ${snapshot.snapshotId} is missing from its session`)
+  }
+
+  private memberNumbers(snapshotId: string): Map<string, number> {
+    const rows = this.db.prepare(`
+      SELECT f.event_key
+      FROM snapshot_fact f
+      JOIN memory_event e ON e.event_key = f.event_key
+      WHERE f.snapshot_id = ?
+      ORDER BY e.event_time ASC, e.source_seq ASC, f.event_key ASC
+    `).all(snapshotId) as Array<Record<string, unknown>>
+    return new Map(rows.map((row, index) => [String(row.event_key), index + 1]))
   }
 
   markPending(snapshotId: string, compactionId: string, checkpointSeq: SessionSeq | null = null): void {
