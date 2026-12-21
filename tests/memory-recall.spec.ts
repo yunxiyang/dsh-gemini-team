@@ -5,7 +5,13 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { SessionSeq, deriveEventMessage, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { PolluxMemoryStore, type SnapshotRow } from '../src/compaction/store.ts'
-import { MEMORY_RECALL_MAX_TOKENS, MemoryRecall, type MemoryRecallLlm } from '../src/memory-recall.ts'
+import {
+  MEMORY_RECALL_MAX_TOKENS,
+  MemoryRecall,
+  installPolluxRecallTool,
+  type MemoryRecallLlm,
+} from '../src/memory-recall.ts'
+import { parseMemoryExtraction } from '../src/compaction/prompts.ts'
 
 const roots: string[] = []
 
@@ -75,6 +81,24 @@ function sessionFixture(events: SessionEvent[]) {
 }
 
 describe('pollux memory recall', () => {
+  it('requires every selected ref to be handled and allows one segment to map to many refs', () => {
+    const parsed = parseMemoryExtraction(
+      JSON.stringify({
+        segments: [{ text: '同一段连续原文', refs: ['S1M1', 'S1M2'] }],
+        irrelevantRefs: ['S1M3'],
+      }),
+      1,
+      ['S1M1', 'S1M2', 'S1M3'],
+    )
+    expect(parsed.segments[0]?.refs).toEqual(['S1M1', 'S1M2'])
+    expect(parsed.irrelevantRefs).toEqual(['S1M3'])
+    expect(() => parseMemoryExtraction(
+      JSON.stringify({ segments: [{ text: '原文', refs: ['S1M1'] }], irrelevantRefs: [] }),
+      1,
+      ['S1M1', 'S1M2'],
+    )).toThrow('memory extraction did not handle refs: S1M2')
+  })
+
   it('resolves S/M references to stable memory positions', () => {
     const root = mkdtempSync(join(tmpdir(), 'gemini-recall-ref-'))
     roots.push(root)
@@ -142,6 +166,7 @@ describe('pollux memory recall', () => {
         calls.push(prompt)
         return outputChunks(JSON.stringify({
           segments: [{ text: longText, refs: calls.length === 1 ? [secondRef] : [firstRef] }],
+          irrelevantRefs: [],
         }))
       },
     }
@@ -179,5 +204,162 @@ describe('pollux memory recall', () => {
     expect(result.text).toContain('[详情]')
     expect(result.text).toContain('[对应记忆]')
     expect(result.omittedAfter).toEqual({ ref: secondRef, sliceNumber: 2 })
+  })
+
+  it('registers on Pollux and uses Castor model for extraction', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'gemini-recall-tool-'))
+    roots.push(root)
+    const database = join(root, 'memory.sqlite')
+    const memoryStore = new PolluxMemoryStore('session-recall', database)
+    const snapshot = memoryStore.openAttempt({
+      attemptKey: 'attempt-tool',
+      sourceStartSeq: 0,
+      sourceThroughSeq: 1,
+      surfaceStartSeq: 0,
+      surfaceEndSeq: 1,
+    })
+    addFact(memoryStore, snapshot, 'attempt-tool', 0, '需要召回的旧记忆')
+    const ref = memoryStore.memorySlice(1).members[0]!.ref
+    memoryStore.close()
+
+    let registered: { description: string; execute: (args: unknown, exec: unknown) => Promise<unknown> } | undefined
+    const pollux = {
+      id: 'session-recall',
+      session: { id: 'session-recall' },
+      ctx: {
+        tools: {
+          register(tool: { description: string; execute: (args: unknown, exec: unknown) => Promise<unknown> }) {
+            registered = tool
+            return () => undefined
+          },
+        },
+      },
+    } as never
+    const castor = {
+      id: 'castor-session',
+      model: { current: () => ({ provider: 'castor-provider', model: 'castor-model' }) },
+      session: { requestHeader: () => undefined },
+      options: { provider: 'fallback-provider', model: 'fallback-model' },
+    } as never
+    const streamRequests: unknown[] = []
+    const ctx = {
+      agents: { get: () => castor },
+      llm: {
+        stream: (options: unknown) => {
+          streamRequests.push(options)
+          return outputChunks(JSON.stringify({ segments: [], irrelevantRefs: [ref] }))
+        },
+      },
+      sessionQuery: {
+        observeSession: async () => ({
+          events: [
+            event('user/message', 0, createUserMessage({ content: [{ type: 'text', text: '旧记忆原文' }], source: { kind: 'user' } }) as never),
+            event('assistant/message', 1, {
+              turn: 1,
+              step: 1,
+              message: createAssistantMessage({ content: [{ type: 'text', text: '相关原文' }], source: { provider: 'test', model: 'test' } }),
+              stream: [],
+            }),
+          ],
+          [Symbol.dispose]: () => undefined,
+        }),
+      },
+    } as never
+    const stateStore = {
+      read: () => ({ role: 'pollux', castor: { childId: 'castor-session' } }),
+    } as never
+
+    installPolluxRecallTool(ctx, pollux, stateStore, () => database)
+
+    expect(registered?.description.startsWith('除非用户指定，否则不要调用')).toBe(true)
+    const result = await registered!.execute(
+      { question: '回忆旧记忆', refs: [ref] },
+      { agent: pollux, signal: new AbortController().signal },
+    )
+    expect(result).toMatchObject({ text: '[不太相关记忆]\n- S1M1', tokenCount: 8, truncated: false, stopReason: 'complete', irrelevantRefs: ['S1M1'] })
+    expect(streamRequests).toEqual([
+      expect.objectContaining({ provider: 'castor-provider', model: 'castor-model' }),
+    ])
+  })
+
+  it('uses persisted Castor model selection when Castor is not live', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'gemini-recall-projected-'))
+    roots.push(root)
+    const database = join(root, 'memory.sqlite')
+    const memoryStore = new PolluxMemoryStore('session-recall', database)
+    const snapshot = memoryStore.openAttempt({
+      attemptKey: 'attempt-projected',
+      sourceStartSeq: 0,
+      sourceThroughSeq: 1,
+      surfaceStartSeq: 0,
+      surfaceEndSeq: 1,
+    })
+    addFact(memoryStore, snapshot, 'attempt-projected', 0, '持久化模型记忆')
+    const ref = memoryStore.memorySlice(1).members[0]!.ref
+    memoryStore.close()
+
+    let registered: { execute: (args: unknown, exec: unknown) => Promise<unknown> } | undefined
+    const pollux = {
+      id: 'session-recall',
+      session: { id: 'session-recall' },
+      ctx: {
+        tools: {
+          register(tool: { execute: (args: unknown, exec: unknown) => Promise<unknown> }) {
+            registered = tool
+            return () => undefined
+          },
+        },
+      },
+    } as never
+    const streamRequests: unknown[] = []
+    const sourceObservation = {
+        events: [
+          event('user/message', 0, createUserMessage({ content: [{ type: 'text', text: '记忆原文' }], source: { kind: 'user' } }) as never),
+          event('assistant/message', 1, {
+            turn: 1,
+            step: 1,
+            message: createAssistantMessage({ content: [{ type: 'text', text: '相关原文' }], source: { provider: 'test', model: 'test' } }),
+            stream: [],
+          }),
+        ],
+        projections: undefined,
+        [Symbol.dispose]: () => undefined,
+      }
+    const modelObservation = {
+        events: [],
+        projections: {
+          values: {
+            modelSelection: { lastUsed: { provider: 'persisted-provider', model: 'persisted-model' } },
+          },
+        },
+        [Symbol.dispose]: () => undefined,
+      }
+    const ctx = {
+      agents: { get: () => undefined },
+      llm: {
+        stream: (options: unknown) => {
+          streamRequests.push(options)
+          return outputChunks(JSON.stringify({ segments: [], irrelevantRefs: [ref] }))
+        },
+      },
+      sessionQuery: {
+        observeSession: async (_id: unknown, options?: { projectionMode?: string }) => (
+          options?.projectionMode === 'all' ? modelObservation : sourceObservation
+        ),
+      },
+    } as never
+    const stateStore = {
+      read: () => ({ role: 'pollux', castor: { childId: 'castor-session' } }),
+    } as never
+
+    installPolluxRecallTool(ctx, pollux, stateStore, () => database)
+    await registered!.execute(
+      { question: '回忆', refs: [ref] },
+      { agent: pollux, signal: new AbortController().signal },
+    )
+
+    expect(streamRequests).toEqual([
+      expect.objectContaining({ provider: 'persisted-provider', model: 'persisted-model' }),
+    ])
   })
 })

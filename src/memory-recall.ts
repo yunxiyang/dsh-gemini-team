@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import {
   BlockAssembler,
   LlmError,
@@ -13,6 +14,8 @@ import { SessionId, deriveEventMessage, type SessionEvent } from '@deepseek-ai/d
 import type {} from '@deepseek-ai/dsh-session-query'
 import { PolluxMemoryStore, defaultDatabasePath, type ResolvedMemoryRef } from './compaction/store.ts'
 import { memoryExtractionPrompt, parseMemoryExtraction, type MemoryExtractionSegment } from './compaction/prompts.ts'
+import type { StateStore } from './state/store.ts'
+import { projectedModelSelection } from './host/ledger-state.ts'
 
 export const MEMORY_RECALL_MAX_TOKENS = 12 * 1024
 
@@ -30,6 +33,7 @@ export interface MemoryRecallResult {
   readonly tokenCount: number
   readonly truncated: boolean
   readonly stopReason: 'complete' | 'limit'
+  readonly irrelevantRefs: readonly string[]
   readonly omittedAfter?: {
     readonly ref: string
     readonly sliceNumber: number
@@ -106,14 +110,17 @@ function groupedSlices(refs: readonly ResolvedMemoryRef[]): ResolvedMemoryRef[][
     .map(([, group]) => group)
 }
 
-function formatSegments(segments: readonly MemoryRecallSegment[]): string {
-  return segments.map(segment => [
+function formatSegments(segments: readonly MemoryRecallSegment[], irrelevantRefs: readonly string[] = []): string {
+  const details = segments.map(segment => [
     '[详情]',
     segment.text,
     '',
     '[对应记忆]',
     ...segment.refs.map(ref => `- ${ref}`),
   ].join('\n')).join('\n\n')
+  if (irrelevantRefs.length === 0) return details
+  const unrelated = ['[不太相关记忆]', ...irrelevantRefs.map(ref => `- ${ref}`)].join('\n')
+  return details === '' ? unrelated : `${details}\n\n${unrelated}`
 }
 
 function sliceSourceText(sliceNumber: number, events: readonly SessionEvent[]): string {
@@ -154,6 +161,7 @@ export class MemoryRecall {
     const resolved = uniqueRefs.map(ref => store.resolveMemoryRef(ref))
     const groups = groupedSlices(resolved)
     const segments: MemoryRecallSegment[] = []
+    const irrelevantRefs = new Set<string>()
     const processedSlices: Array<{ sliceNumber: number; refs: readonly string[] }> = []
     let omittedAfter: MemoryRecallResult['omittedAfter']
     let truncated = false
@@ -165,30 +173,34 @@ export class MemoryRecall {
       const prompt = memoryExtractionPrompt({
         question: input.question,
         sliceNumber,
+        selectedRefs: group.map(ref => ref.ref),
         memoryText: slice.text,
         sourceText,
       })
       const raw = await callExtraction(llm, session.agent, prompt, signal)
-      const extracted = parseMemoryExtraction(raw, sliceNumber).map(segment => ({
+      const extractedResult = parseMemoryExtraction(raw, sliceNumber, group.map(ref => ref.ref))
+      const extracted = extractedResult.segments.map(segment => ({
         ...segment,
         sliceNumber,
       }))
+      for (const ref of extractedResult.irrelevantRefs) irrelevantRefs.add(ref)
       for (const segment of extracted) {
-        const candidate = formatSegments([...segments, segment])
+        const candidate = formatSegments([...segments, segment], [...irrelevantRefs])
         if (estimateTokens(candidate) > MEMORY_RECALL_MAX_TOKENS) {
           let available = MEMORY_RECALL_MAX_TOKENS * 2
-          const prefix = formatSegments([...segments, { ...segment, text: '' }])
+          const prefix = formatSegments([...segments, { ...segment, text: '' }], [...irrelevantRefs])
           available -= prefix.length
           if (available > 0) {
             const clipped = { ...segment, text: segment.text.slice(0, Math.max(0, available)).trimEnd() }
-            const partial = formatSegments([...segments, clipped])
+            const partial = formatSegments([...segments, clipped], [...irrelevantRefs])
             if (clipped.text !== '' && estimateTokens(partial) <= MEMORY_RECALL_MAX_TOKENS) segments.push(clipped)
           }
           return {
-            text: formatSegments(segments),
-            tokenCount: estimateTokens(formatSegments(segments)),
+            text: formatSegments(segments, [...irrelevantRefs]),
+            tokenCount: estimateTokens(formatSegments(segments, [...irrelevantRefs])),
             truncated: true,
             stopReason: 'limit',
+            irrelevantRefs: [...irrelevantRefs],
             omittedAfter: {
               ref: segment.refs.at(-1) ?? `S${String(sliceNumber)}M1`,
               sliceNumber,
@@ -201,12 +213,13 @@ export class MemoryRecall {
       processedSlices.push({ sliceNumber, refs: group.map(ref => ref.ref) })
     }
 
-    const text = formatSegments(segments)
+    const text = formatSegments(segments, [...irrelevantRefs])
     return {
       text,
       tokenCount: estimateTokens(text),
       truncated,
       stopReason: 'complete',
+      irrelevantRefs: [...irrelevantRefs],
       slices: processedSlices,
     }
   }
@@ -239,32 +252,74 @@ export function commanderLlmTarget(agent: Agent): { provider: string; model: str
   return { provider, model }
 }
 
-export function recallToolDefinition(_recall: MemoryRecall): {
-  readonly name: 'recall_memory'
-  readonly description: string
-  readonly parameters: {
-    readonly type: 'object'
-    readonly additionalProperties: false
-    readonly properties: {
-      readonly question: { readonly type: 'string'; readonly required: true }
-      readonly refs: {
-        readonly type: 'array'
-        readonly required: true
-        readonly items: { readonly type: 'string' }
-      }
-    }
-  }
-} {
+async function castorLlmTarget(ctx: Context, castorId: SessionId): Promise<{ provider: string; model: string }> {
+  const live = ctx.agents.get(castorId)
+  if (live !== undefined) return commanderLlmTarget(live)
+  using observation = await ctx.sessionQuery.observeSession(castorId, { projectionMode: 'all' })
+  const projected = projectedModelSelection(observation.projections?.values)
+  if (projected === undefined) throw new Error(`Session ${castorId}: Castor has no persisted model selection`)
+  return { provider: projected.provider, model: projected.model }
+}
+
+export function recallToolDefinition(_recall: MemoryRecall) {
   return {
     name: 'recall_memory',
-    description: '根据问题和压缩记忆编号提取相关原始详情。refs 使用 S1M2 这类编号；程序按片处理并返回连续原文。',
+    description: '除非用户指定，否则不要调用。根据用户指定的问题调用，按压缩记忆编号提取相关原始详情。refs 使用 S1M2 这类编号；程序按片处理并返回连续原文。',
     parameters: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        question: { type: 'string', required: true },
-        refs: { type: 'array', required: true, items: { type: 'string' } },
-      },
-    },
+      question: { type: 'string' as const, required: true as const },
+      refs: { type: 'array' as const, required: true as const, items: { type: 'string' as const } },
+    } as const,
   }
+}
+
+export function installPolluxRecallTool(
+  ctx: Context,
+  agent: Agent,
+  store: StateStore,
+  databasePath?: (sessionId: string) => string,
+): () => void {
+  const recall = new MemoryRecall(ctx, databasePath)
+  return agent.ctx.tools.register(defineTool({
+    ...recallToolDefinition(recall),
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          text: { type: 'string', required: true },
+          tokenCount: { type: 'integer', required: true },
+          truncated: { type: 'boolean', required: true },
+          stopReason: { type: 'string', required: true },
+          irrelevantRefs: { type: 'array', required: true, items: { type: 'string' } },
+        },
+      },
+      render: (_args, value) => [{ type: 'text' as const, text: JSON.stringify(value) }],
+    },
+    async execute({ question, refs }, exec) {
+      if (exec.agent !== agent) throw new Error(`Session ${agent.id}: recall_memory must be called by its Pollux Agent`)
+      const state = store.read(agent.session)
+      if (state?.role !== 'pollux' || state.castor?.childId === undefined) {
+        throw new Error(`Session ${agent.id}: Pollux has no bound Castor for memory recall`)
+      }
+      const castorId = SessionId(state.castor.childId)
+      const target = await castorLlmTarget(ctx, castorId)
+      const llm: MemoryRecallLlm = {
+        ...target,
+        stream: options => ctx.llm.stream(options),
+      }
+      const result = await recall.recall(
+        { sessionId: agent.id, agent },
+        { question, refs },
+        llm,
+        exec.signal,
+      )
+      return {
+        text: result.text,
+        tokenCount: result.tokenCount,
+        truncated: result.truncated,
+        stopReason: result.stopReason,
+        irrelevantRefs: [...result.irrelevantRefs],
+      }
+    },
+  }))
 }

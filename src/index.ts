@@ -17,6 +17,7 @@ import { TeamService, isCastorInitializationMessage } from './team.ts'
 import { installRole, roleForPreset, roleInstructionFor } from './roles.ts'
 import { Interactions } from './interactions.ts'
 import { installTeamTools } from './tools.ts'
+import { installPolluxRecallTool } from './memory-recall.ts'
 import { Supervisor } from './supervisor.ts'
 import { filterIgnoredSettlements, hasBusinessInput, partitionWaitingInput } from './waiting-user.ts'
 
@@ -96,9 +97,11 @@ export async function apply(ctx: Context): Promise<void> {
     if (role) {
       const removeRole = installRole(agent, role, () => roleInstructionFor(store.rolePromptOverrides(), role))
       const removeTools = installTeamTools(agent, role, interactions, checkpoint)
+      const removeRecall = role === 'pollux' ? installPolluxRecallTool(ctx, agent, store) : undefined
       const removeBoundary = role === 'castor' ? boundary.install(agent) : undefined
       disposers.set(agent, () => {
         removeBoundary?.()
+        removeRecall?.()
         removeTools()
         removeRole()
       })
