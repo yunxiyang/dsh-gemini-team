@@ -19,6 +19,7 @@ import { Interactions } from './interactions.ts'
 import { installTeamTools } from './tools.ts'
 import { installPolluxRecallTool } from './memory-recall.ts'
 import { Supervisor } from './supervisor.ts'
+import { terminalPreStepDecision } from './pollux-terminal.ts'
 import { filterIgnoredSettlements, hasBusinessInput, partitionWaitingInput } from './waiting-user.ts'
 
 export const name = 'gemini-team'
@@ -181,6 +182,15 @@ export async function apply(ctx: Context): Promise<void> {
     const composed = ctx.agentPresets.composedPreset(agent.ctx)
     if (firstTurn && composed !== null && composed !== undefined && composed !== declaredPreset(agent)) {
       throw new Error(`Session ${agent.id}: declared preset ${String(declaredPreset(agent))} is not composed (${composed})`)
+    }
+    if (role === 'pollux') {
+      const terminalDecision = terminalPreStepDecision(agent, turn, messages)
+      if (terminalDecision !== null) {
+        // The empty batch closes the completed turn before agent/turn-stopping runs.
+        await interactions.recordUserReply(agent, turn)
+        ctx.logger.info(`gemini-team terminal intent already recorded for turn ${turn}; deferred ${messages.length} claimed messages to next turn`)
+        return terminalDecision
+      }
     }
     const actorState = role === undefined ? null : store.read(agent.session)
     const rootState = actorState?.role === 'pollux'

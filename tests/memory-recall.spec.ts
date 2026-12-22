@@ -215,6 +215,9 @@ describe('pollux memory recall', () => {
 
     expect(calls).toHaveLength(1)
     expect(calls[0]).toContain('当前片：S1')
+    expect(calls[0]).toContain('"type":"assistant/message"')
+    expect(calls[0]).toContain('"role":"assistant"')
+    expect(calls[0]).toContain('"source":{"kind":"model","provider":"test","model":"test"}')
     expect(result).toMatchObject({ truncated: true, stopReason: 'limit' })
     expect(result.irrelevantRefs).toEqual([])
     expect(result.unprocessedRefs).toEqual([secondRef])
