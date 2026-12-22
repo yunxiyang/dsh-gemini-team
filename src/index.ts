@@ -48,7 +48,8 @@ export async function apply(ctx: Context): Promise<void> {
   const store = await StateStore.open(ctx)
   const team = new TeamService(ctx, store)
   const ledger = new LedgerService(store)
-  const checkpoint = new ContextCheckpoint(ctx, store)
+  const replayTokens = (session: Agent['session']) => replayProjection.stateOf(session).totalTokens
+  const checkpoint = new ContextCheckpoint(ctx, store, replayTokens)
   const boundary = new CastorBoundary(ctx, checkpoint)
   ctx.effect(() => checkpoint.installGuard(), 'gemini-team: context checkpoint guard')
   watchSubagentCompact(ctx, store)
@@ -62,7 +63,7 @@ export async function apply(ctx: Context): Promise<void> {
     ledger,
     rootId => supervisor.stopTeam(rootId),
   )
-  const cacheGuard = new CacheGuard(ctx, session => replayProjection.stateOf(session).totalTokens)
+  const cacheGuard = new CacheGuard(ctx, replayTokens)
   watchLedgerState(ctx, store, ledger, sessionId => supervisor.forceReset(SessionId(sessionId)))
   supervisor.start()
 

@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { createAssistantMessage } from '@deepseek-ai/dsh-llm'
+import { SessionSeq } from '@deepseek-ai/dsh-session'
 import type { CheckpointState } from '../src/state/schema.ts'
 import {
   CONTEXT_GROWTH_LIMIT,
@@ -25,6 +27,7 @@ function boundaryEvents(anchorTokens: number) {
 
 function fixture(preset = 'castor', anchorTokens = 0) {
   let totalTokens = anchorTokens
+  let replayTokens = 0
   const guards: Array<(execution: never) => string | undefined> = []
   const session = { id: 'castor-1', snapshotEvents: () => boundaryEvents(anchorTokens) }
   const agent = {
@@ -48,12 +51,13 @@ function fixture(preset = 'castor', anchorTokens = 0) {
     tokenMeter,
     tools,
     agentPresets,
-  } as never)
+  } as never, undefined, () => replayTokens)
   return {
     agent,
     agentPresets,
     checkpoint,
     guards,
+    setReplayTokens: (value: number) => { replayTokens = value },
     setTokens: (value: number) => { totalTokens = value },
     tokenMeter,
     tools,
@@ -72,7 +76,7 @@ function fixtureWithStore(store: {
     tokenMeter: { measure: () => ({ totalTokens }) },
     tools: { guard: (guard: (execution: never) => string | undefined) => { guards.push(guard); return () => undefined } },
     agentPresets: { composedPreset: () => preset },
-  } as never, store as never)
+  } as never, store as never, () => 0)
   return { agent, checkpoint, guards, setTokens: (value: number) => { totalTokens = value } }
 }
 
@@ -87,6 +91,17 @@ describe('Castor context checkpoint', () => {
 
     f.setTokens(10_000 + CONTEXT_GROWTH_LIMIT)
     f.checkpoint.observe(f.agent, 1, 3)
+    expect(f.checkpoint.pendingOf(f.agent)).toBe(true)
+  })
+
+  it('includes replay reasoning tokens in the 24K growth check', () => {
+    const f = fixture('castor', 10_000)
+    f.checkpoint.observe(f.agent, 1, 1)
+
+    f.setTokens(10_000 + CONTEXT_GROWTH_LIMIT - 1_000)
+    f.setReplayTokens(1_000)
+    f.checkpoint.observe(f.agent, 1, 2)
+
     expect(f.checkpoint.pendingOf(f.agent)).toBe(true)
   })
 
@@ -194,6 +209,71 @@ describe('Castor context checkpoint', () => {
       expect(persisted.get('castor-1')?.anchorTokens).toBe(84_000)
     })
     expect(checkpoint.pendingOf(agent)).toBe(false)
+  })
+
+  it('includes replay tokens visible at the checkpoint boundary', async () => {
+    const replayState = {
+      blocks: [{ type: 'reasoning', thinkingSignature: 'x'.repeat(2_000) }],
+    }
+    const events = [
+      { type: 'compaction/end', data: {} },
+      {
+        type: 'assistant/message',
+        seq: SessionSeq(2),
+        time: 1,
+        surfaceOp: 'append',
+        data: {
+          turn: 1,
+          step: 1,
+          message: createAssistantMessage({
+            content: [{ type: 'reasoning', text: '' }],
+            source: { provider: 'openai', model: 'gpt', replayState },
+          }),
+          stream: [],
+          usage: {
+            inputTokens: 10_000,
+            outputTokens: 0,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+          },
+        },
+      },
+    ]
+    const session = { id: 'castor-1', snapshotEvents: () => events }
+    const agent = { id: 'castor-1', session, ctx: {} } as unknown as Agent
+    const persisted = new Map<string, CheckpointState>()
+    const checkpoint = new ContextCheckpoint({
+      tokenMeter: { measure: () => ({ totalTokens: 10_000 }) },
+      tools: { guard: () => () => undefined },
+      agentPresets: { composedPreset: () => 'castor' },
+    } as never, {
+      readCheckpoint: (id: string) => persisted.get(id) ?? null,
+      writeCheckpoint: async (id: string, state: CheckpointState) => { persisted.set(id, state) },
+    } as never, () => 0)
+
+    checkpoint.observe(agent, 1, 1)
+    await vi.waitFor(() => {
+      expect(persisted.get('castor-1')?.anchorTokens).toBe(
+        10_000 + Math.ceil(JSON.stringify(replayState).length / 2) + 8,
+      )
+    })
+  })
+
+  it('reanchors from the post-compaction size plus replay tokens', () => {
+    const f = fixture('castor', 50_000)
+    f.checkpoint.observe(f.agent, 1, 1)
+
+    f.setTokens(20_000)
+    f.setReplayTokens(1_000)
+    f.checkpoint.resetAnchor(f.agent)
+
+    f.setTokens(20_000 + CONTEXT_GROWTH_LIMIT - 1)
+    f.checkpoint.observe(f.agent, 1, 2)
+    expect(f.checkpoint.pendingOf(f.agent)).toBe(false)
+
+    f.setTokens(20_000 + CONTEXT_GROWTH_LIMIT)
+    f.checkpoint.observe(f.agent, 1, 3)
+    expect(f.checkpoint.pendingOf(f.agent)).toBe(true)
   })
 
   it('restores the checkpoint anchor from storage after a process restart', async () => {
