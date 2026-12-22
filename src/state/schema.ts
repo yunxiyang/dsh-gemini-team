@@ -58,6 +58,19 @@ export const snapshotSchema = z.union([
 export type Snapshot = z.infer<typeof snapshotSchema>
 export type PolluxSnapshot = Extract<Snapshot, { role: 'pollux' }>
 
+export const checkpointStateSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  anchorTokens: z.number().int().nonnegative(),
+  pending: z.boolean(),
+  reanchor: z.boolean(),
+  interrupted: z.array(z.strictObject({
+    name: z.string().min(1),
+    arguments: z.unknown(),
+  })),
+})
+
+export type CheckpointState = z.infer<typeof checkpointStateSchema>
+
 const ledgerEntry = z.strictObject({
   node: ledgerNodeSchema,
   peer: ledgerNodeSchema,
@@ -93,5 +106,6 @@ export const geminiTeamDomainSpec = defineDomain({
   tables: {
     sessions: domainTable<SessionId, Snapshot>(snapshotSchema),
     ledgers: domainTable<SessionId, Ledger>(ledgerSchema),
+    checkpoints: domainTable<SessionId, CheckpointState>(checkpointStateSchema),
   },
 })

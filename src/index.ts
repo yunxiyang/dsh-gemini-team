@@ -48,7 +48,7 @@ export async function apply(ctx: Context): Promise<void> {
   const store = await StateStore.open(ctx)
   const team = new TeamService(ctx, store)
   const ledger = new LedgerService(store)
-  const checkpoint = new ContextCheckpoint(ctx)
+  const checkpoint = new ContextCheckpoint(ctx, store)
   const boundary = new CastorBoundary(ctx, checkpoint)
   ctx.effect(() => checkpoint.installGuard(), 'gemini-team: context checkpoint guard')
   watchSubagentCompact(ctx, store)

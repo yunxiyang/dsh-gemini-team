@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { CheckpointState } from '../src/state/schema.ts'
 import {
   CONTEXT_GROWTH_LIMIT,
   ContextCheckpoint,
@@ -8,8 +9,10 @@ import {
 function fixture(preset = 'castor') {
   let totalTokens = 0
   const guards: Array<(execution: never) => string | undefined> = []
+  const session = { id: 'castor-1', snapshotEvents: () => [{ type: 'compaction/end', data: {} }] }
   const agent = {
     id: 'castor-1',
+    session,
     ctx: {},
   } as unknown as Agent
   const tokenMeter = {
@@ -38,6 +41,22 @@ function fixture(preset = 'castor') {
     tokenMeter,
     tools,
   }
+}
+
+function fixtureWithStore(store: {
+  readCheckpoint: (id: string) => CheckpointState | null
+  writeCheckpoint: (id: string, state: CheckpointState) => Promise<void>
+}, preset = 'castor') {
+  let totalTokens = 0
+  const guards: Array<(execution: never) => string | undefined> = []
+  const session = { id: 'castor-1', snapshotEvents: () => [{ type: 'compaction/end', data: {} }] }
+  const agent = { id: 'castor-1', session, ctx: {} } as unknown as Agent
+  const checkpoint = new ContextCheckpoint({
+    tokenMeter: { measure: () => ({ totalTokens }) },
+    tools: { guard: (guard: (execution: never) => string | undefined) => { guards.push(guard); return () => undefined } },
+    agentPresets: { composedPreset: () => preset },
+  } as never, store as never)
+  return { agent, checkpoint, guards, setTokens: (value: number) => { totalTokens = value } }
 }
 
 describe('Castor context checkpoint', () => {
@@ -75,7 +94,7 @@ describe('Castor context checkpoint', () => {
     expect(f.checkpoint.pendingOf(f.agent)).toBe(true)
   })
 
-  it('keeps the checkpoint anchor across Castor turns', () => {
+  it('keeps the checkpoint anchor across Castor turns and resumed Agent instances', () => {
     const f = fixture()
     f.setTokens(5_000)
     f.checkpoint.observe(f.agent, 1, 1)
@@ -86,13 +105,99 @@ describe('Castor context checkpoint', () => {
     f.setTokens(5_000 + CONTEXT_GROWTH_LIMIT)
     f.checkpoint.observe(f.agent, 1, 3)
 
+    const resumed = { ...f.agent, ctx: {} } as unknown as Agent
     f.setTokens(5_000 + CONTEXT_GROWTH_LIMIT * 2 - 1)
-    f.checkpoint.observe(f.agent, 2, 1)
-    expect(f.checkpoint.pendingOf(f.agent)).toBe(false)
+    f.checkpoint.observe(resumed, 2, 1)
+    expect(f.checkpoint.pendingOf(resumed)).toBe(false)
 
     f.setTokens(5_000 + CONTEXT_GROWTH_LIMIT * 2 + 1)
-    f.checkpoint.observe(f.agent, 2, 2)
-    expect(f.checkpoint.pendingOf(f.agent)).toBe(true)
+    f.checkpoint.observe(resumed, 2, 2)
+    expect(f.checkpoint.pendingOf(resumed)).toBe(true)
+  })
+
+  it('bootstraps an old session from the last notify_pollux or compaction boundary', () => {
+    const events = [
+      { type: 'compaction/end', data: {} },
+      {
+        type: 'assistant/message',
+        data: { usage: { inputTokens: 180_640, outputTokens: 2_475, cacheReadTokens: 4_736, cacheWriteTokens: 0 } },
+      },
+    ]
+    const session = { id: 'castor-1', snapshotEvents: () => events }
+    const agent = { id: 'castor-1', session, ctx: {} } as unknown as Agent
+    const persisted = new Map<string, CheckpointState>()
+    let total = 200_981
+    const checkpoint = new ContextCheckpoint({
+      tokenMeter: { measure: () => ({ totalTokens: total }) },
+      tools: { guard: () => () => undefined },
+      agentPresets: { composedPreset: () => 'castor' },
+    } as never, {
+      readCheckpoint: (id: string) => persisted.get(id) ?? null,
+      writeCheckpoint: async (id: string, state: CheckpointState) => { persisted.set(id, state) },
+    } as never)
+    checkpoint.observe(agent, 1, 1)
+    expect(persisted.get('castor-1')?.anchorTokens).toBe(187_851)
+    expect(checkpoint.pendingOf(agent)).toBe(false)
+    total = 211_851
+    checkpoint.observe(agent, 2, 1)
+    expect(checkpoint.pendingOf(agent)).toBe(true)
+  })
+
+  it('bootstraps an old session from the last notify_pollux result', () => {
+    const events = [
+      { type: 'tool/call', data: { callId: 'notify-1', name: 'notify_pollux' } },
+      {
+        type: 'tool/result',
+        data: {
+          message: {
+            source: { kind: 'tool', callId: 'notify-1' },
+            content: [{ type: 'text', text: '已通知 Pollux。' }],
+          },
+        },
+      },
+      {
+        type: 'assistant/message',
+        data: { usage: { inputTokens: 80_600, outputTokens: 2_000, cacheReadTokens: 1_400, cacheWriteTokens: 0 } },
+      },
+    ]
+    const session = { id: 'castor-1', snapshotEvents: () => events }
+    const agent = { id: 'castor-1', session, ctx: {} } as unknown as Agent
+    const persisted = new Map<string, CheckpointState>()
+    let total = 84_000
+    const checkpoint = new ContextCheckpoint({
+      tokenMeter: { measure: () => ({ totalTokens: total }) },
+      tools: { guard: () => () => undefined },
+      agentPresets: { composedPreset: () => 'castor' },
+    } as never, {
+      readCheckpoint: (id: string) => persisted.get(id) ?? null,
+      writeCheckpoint: async (id: string, state: CheckpointState) => { persisted.set(id, state) },
+    } as never)
+
+    checkpoint.observe(agent, 1, 1)
+    expect(persisted.get('castor-1')?.anchorTokens).toBe(84_000)
+    expect(checkpoint.pendingOf(agent)).toBe(false)
+  })
+
+  it('restores the checkpoint anchor from storage after a process restart', () => {
+    const persisted = new Map<string, CheckpointState>()
+    const store = {
+      readCheckpoint: (id: string) => persisted.get(id) ?? null,
+      writeCheckpoint: async (id: string, state: CheckpointState) => {
+        persisted.set(id, state)
+      },
+    }
+    const first = fixtureWithStore(store)
+    first.setTokens(5_000)
+    first.checkpoint.observe(first.agent, 1, 1)
+    first.setTokens(5_000 + CONTEXT_GROWTH_LIMIT)
+    first.checkpoint.observe(first.agent, 1, 2)
+    expect(first.checkpoint.pendingOf(first.agent)).toBe(true)
+    expect(persisted.get('castor-1')).toMatchObject({ anchorTokens: 5_000, pending: true })
+
+    const second = fixtureWithStore(store)
+    second.setTokens(5_000 + CONTEXT_GROWTH_LIMIT * 2)
+    second.checkpoint.observe(second.agent, 2, 1)
+    expect(second.checkpoint.pendingOf(second.agent)).toBe(true)
   })
 
   it('uses a global guard that denies only Castor while a checkpoint is pending', () => {
@@ -121,5 +226,17 @@ describe('Castor context checkpoint', () => {
     expect(f.checkpoint.interruptedOf(f.agent)).toEqual([])
     expect(guard({ name: 'bash', agent: f.agent } as never)).toBeUndefined()
     dispose()
+  })
+
+  it('rejects checkpoint initialization when no boundary exists', () => {
+    const session = { id: 'castor-1', snapshotEvents: () => [] }
+    const agent = { id: 'castor-1', session, ctx: {} } as unknown as Agent
+    const checkpoint = new ContextCheckpoint({
+      tokenMeter: { measure: () => ({ totalTokens: 5_000 }) },
+      tools: { guard: () => () => undefined },
+      agentPresets: { composedPreset: () => 'castor' },
+    } as never)
+
+    expect(() => checkpoint.observe(agent, 1, 1)).toThrow(/no notify_pollux result or compaction boundary/)
   })
 })
