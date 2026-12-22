@@ -99,6 +99,16 @@ describe('pollux memory recall', () => {
     )).toThrow('memory extraction did not handle refs: S1M2')
   })
 
+  it('accepts an all-irrelevant extraction when the question matches no selected ref', () => {
+    const parsed = parseMemoryExtraction(
+      JSON.stringify({ segments: [], irrelevantRefs: ['S1M1', 'S1M2'] }),
+      1,
+      ['S1M1', 'S1M2'],
+    )
+    expect(parsed.segments).toEqual([])
+    expect(parsed.irrelevantRefs).toEqual(['S1M1', 'S1M2'])
+  })
+
   it('resolves S/M references to stable memory positions', () => {
     const root = mkdtempSync(join(tmpdir(), 'gemini-recall-ref-'))
     roots.push(root)
