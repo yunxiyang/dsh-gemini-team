@@ -10,7 +10,7 @@ import {
   type GenerateOptions,
   type StreamChunk,
 } from '@deepseek-ai/dsh-llm'
-import { SessionId, deriveEventMessage, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-query'
 import { PolluxMemoryStore, defaultDatabasePath, type ResolvedMemoryRef } from './compaction/store.ts'
 import { memoryExtractionPrompt, parseMemoryExtraction, type MemoryExtractionSegment } from './compaction/prompts.ts'
@@ -26,6 +26,7 @@ export interface MemoryRecallInput {
 
 export interface MemoryRecallSegment extends MemoryExtractionSegment {
   readonly sliceNumber: number
+  readonly text: string
 }
 
 export interface MemoryRecallResult {
@@ -34,6 +35,7 @@ export interface MemoryRecallResult {
   readonly truncated: boolean
   readonly stopReason: 'complete' | 'limit'
   readonly irrelevantRefs: readonly string[]
+  readonly unprocessedRefs: readonly string[]
   readonly omittedAfter?: {
     readonly ref: string
     readonly sliceNumber: number
@@ -106,38 +108,66 @@ function groupedSlices(refs: readonly ResolvedMemoryRef[]): ResolvedMemoryRef[][
     grouped.set(ref.sliceNumber, group)
   }
   return [...grouped.entries()]
-    .sort(([left], [right]) => right - left)
+    .sort(([left], [right]) => left - right)
     .map(([, group]) => group)
 }
 
-function formatSegments(segments: readonly MemoryRecallSegment[], irrelevantRefs: readonly string[] = []): string {
-  const details = segments.map(segment => [
-    '[详情]',
-    segment.text,
-    '',
-    '[对应记忆]',
-    ...segment.refs.map(ref => `- ${ref}`),
-  ].join('\n')).join('\n\n')
-  if (irrelevantRefs.length === 0) return details
-  const unrelated = ['[不太相关记忆]', ...irrelevantRefs.map(ref => `- ${ref}`)].join('\n')
-  return details === '' ? unrelated : `${details}\n\n${unrelated}`
+function formatSegments(segments: readonly MemoryRecallSegment[]): string {
+  return segments.map(segment => {
+    const range = segment.fromSeq === segment.throughSeq
+      ? `seq ${segment.fromSeq}`
+      : `seq ${segment.fromSeq}–${segment.throughSeq}`
+    return [`[原文]`, range, segment.text, ...segment.refs.map(ref => `[对应记忆] ${ref}`)].join('\n')
+  }).join('\n\n')
 }
 
-function sliceSourceText(sliceNumber: number, events: readonly SessionEvent[]): string {
+function sliceSourceText(
+  sliceNumber: number,
+  events: readonly SessionEvent[],
+  startSeq: number,
+  endSeq: number,
+): string {
   const lines: string[] = []
   for (const event of events) {
-    if (event.type !== 'user/message' && event.type !== 'assistant/message' && event.type !== 'tool/result') continue
-    const message = deriveEventMessage(event)
-    if (message === null) continue
-    const text = message.content
-      .filter(block => block.type === 'text')
-      .map(block => block.text)
-      .join('\n')
-      .trim()
-    if (text === '') continue
-    lines.push(`[S${String(sliceNumber)} seq=${String(event.seq)}] ${text}`)
+    if (Number(event.seq) < startSeq || Number(event.seq) > endSeq) continue
+    const data = event.data as Record<string, unknown>
+    const message = data.message as {
+      role?: string
+      content?: unknown[]
+      source?: { kind?: string; senderSessionId?: string }
+    } | undefined
+    const blocks = message?.content ?? data.content
+    const items: unknown[] = Array.isArray(blocks)
+      ? blocks
+      : blocks !== null && typeof blocks === 'object' && typeof (blocks as { text?: unknown }).text === 'string'
+        ? [blocks]
+        : typeof blocks === 'string' ? [{ type: 'text', text: blocks }] : []
+    const text = items.filter((block: unknown): block is { type: string; text: string } => {
+      if (typeof block !== 'object' || block === null) return false
+      const item = block as { type?: unknown; text?: unknown }
+      return item.type === 'text' && typeof item.text === 'string'
+    }).map(block => block.text).join('\n').trim()
+    if (event.type === 'tool/call') {
+      const args = typeof data.arguments === 'string' ? data.arguments : JSON.stringify(data.arguments)
+      lines.push(`[seq=${Number(event.seq)}] 工具调用 ${String(data.name)}\n${args}`)
+    } else if (text !== '') {
+      lines.push(`[seq=${Number(event.seq)}] ${text}`)
+    }
   }
   return lines.join('\n\n')
+}
+
+function materialExcerpt(sourceText: string, fromSeq: number, throughSeq: number): string {
+  const records = sourceText.split('\n\n').filter(record => {
+    const match = /^\[seq=(\d+)\]/u.exec(record)
+    if (match === null) return false
+    const seq = Number(match[1])
+    return seq >= fromSeq && seq <= throughSeq
+  })
+  if (records.length === 0) {
+    throw new Error(`memory recall range seq ${fromSeq}–${throughSeq} contains no source records`)
+  }
+  return records.join('\n\n')
 }
 
 export class MemoryRecall {
@@ -158,59 +188,57 @@ export class MemoryRecall {
     const uniqueRefs = [...new Set(input.refs.map(ref => ref.trim()).filter(ref => ref !== ''))]
     if (uniqueRefs.length === 0) throw new Error('memory recall refs are empty')
     const store = this.store(session.sessionId)
-    const referenceIndex = store.memoryReferenceIndex()
-    const resolved = store.resolveMemoryRefs(uniqueRefs, referenceIndex)
+    const resolved = store.resolveMemoryRefs(uniqueRefs)
+    const requestedRefs = resolved.map(ref => ref.ref)
     const groups = groupedSlices(resolved)
     const segments: MemoryRecallSegment[] = []
     const irrelevantRefs = new Set<string>()
     const processedSlices: Array<{ sliceNumber: number; refs: readonly string[] }> = []
-    let omittedAfter: MemoryRecallResult['omittedAfter']
-    let truncated = false
     for (const group of groups) {
       signal.throwIfAborted()
       const sliceNumber = group[0]!.sliceNumber
       const range = store.compactionSegmentForSlice(sliceNumber)
-      const slice = store.memorySlice(sliceNumber, referenceIndex)
-      const sourceText = await this.sliceSource(
-        session.sessionId,
-        sliceNumber,
-        range.startSeq,
-        range.endSeq,
-        signal,
-      )
+      const sourceText = await this.sliceSource(session.sessionId, sliceNumber, range.startSeq, range.endSeq, signal)
       const prompt = memoryExtractionPrompt({
         question: input.question,
         sliceNumber,
         selectedRefs: group.map(ref => ref.ref),
-        memoryText: slice.text,
+        memoryText: group.map(ref => `- ${ref.ref} ${ref.memory.statement}`).join('\n'),
         sourceText,
       })
-      const raw = await callExtraction(llm, session.agent, prompt, signal)
-      const extractedResult = parseMemoryExtraction(raw, sliceNumber, group.map(ref => ref.ref))
-      const extracted = extractedResult.segments.map(segment => ({
-        ...segment,
+      const parsed = parseMemoryExtraction(
+        await callExtraction(llm, session.agent, prompt, signal),
         sliceNumber,
-      }))
-      for (const ref of extractedResult.irrelevantRefs) irrelevantRefs.add(ref)
-      for (const segment of extracted) {
-        const candidate = formatSegments([...segments, segment], [...irrelevantRefs])
-        if (estimateTokens(candidate) > MEMORY_RECALL_MAX_TOKENS) {
-          let available = MEMORY_RECALL_MAX_TOKENS * 2
-          const prefix = formatSegments([...segments, { ...segment, text: '' }], [...irrelevantRefs])
-          available -= prefix.length
-          if (available > 0) {
-            const clipped = { ...segment, text: segment.text.slice(0, Math.max(0, available)).trimEnd() }
-            const partial = formatSegments([...segments, clipped], [...irrelevantRefs])
-            if (clipped.text !== '' && estimateTokens(partial) <= MEMORY_RECALL_MAX_TOKENS) segments.push(clipped)
+        group.map(ref => ref.ref),
+      )
+      for (const ref of parsed.irrelevantRefs) irrelevantRefs.add(ref)
+      for (const candidate of parsed.segments) {
+        const segment = {
+          ...candidate,
+          sliceNumber,
+          text: materialExcerpt(sourceText, candidate.fromSeq, candidate.throughSeq),
+        }
+        const text = formatSegments([...segments, segment])
+        if (estimateTokens(text) > MEMORY_RECALL_MAX_TOKENS) {
+          const clipped = {
+            ...segment,
+            text: segment.text.slice(0, MEMORY_RECALL_MAX_TOKENS * 2),
           }
+          const included = [...segments, clipped]
+          const finalText = formatSegments(included)
+          const handledRefs = new Set([
+            ...included.flatMap(item => item.refs),
+            ...irrelevantRefs,
+          ])
           return {
-            text: formatSegments(segments, [...irrelevantRefs]),
-            tokenCount: estimateTokens(formatSegments(segments, [...irrelevantRefs])),
+            text: finalText,
+            tokenCount: estimateTokens(finalText),
             truncated: true,
             stopReason: 'limit',
             irrelevantRefs: [...irrelevantRefs],
+            unprocessedRefs: requestedRefs.filter(ref => !handledRefs.has(ref)),
             omittedAfter: {
-              ref: segment.refs.at(-1) ?? `S${String(sliceNumber)}M1`,
+              ref: segment.refs.at(-1) ?? `S${sliceNumber}M1`,
               sliceNumber,
             },
             slices: processedSlices,
@@ -221,13 +249,14 @@ export class MemoryRecall {
       processedSlices.push({ sliceNumber, refs: group.map(ref => ref.ref) })
     }
 
-    const text = formatSegments(segments, [...irrelevantRefs])
+    const text = formatSegments(segments)
     return {
       text,
       tokenCount: estimateTokens(text),
-      truncated,
+      truncated: false,
       stopReason: 'complete',
       irrelevantRefs: [...irrelevantRefs],
+      unprocessedRefs: [],
       slices: processedSlices,
     }
   }
@@ -248,11 +277,7 @@ export class MemoryRecall {
     signal: AbortSignal,
   ): Promise<string> {
     using observation = await this.ctx.sessionQuery.observeSession(SessionId(sessionId), { signal })
-    const events = observation.events.filter(event => (
-      Number(event.seq) >= startSeq
-      && Number(event.seq) <= endSeq
-    ))
-    return sliceSourceText(sliceNumber, events)
+    return sliceSourceText(sliceNumber, observation.events, startSeq, endSeq)
   }
 
 }
@@ -274,10 +299,10 @@ async function castorLlmTarget(ctx: Context, castorId: SessionId): Promise<{ pro
   return { provider: projected.provider, model: projected.model }
 }
 
-export function recallToolDefinition(_recall: MemoryRecall) {
+export function recallToolDefinition() {
   return {
     name: 'recall_memory',
-    description: '除非用户指定，否则不要调用。根据用户指定的问题调用，按压缩记忆编号提取相关原始详情。refs 使用 S1M2 这类编号；程序按片处理并返回连续原文。',
+    description: '除非用户指定，否则不要调用。根据用户指定的问题，从 Pollux 压缩记忆编号附近提取与问题相关的原始详情。refs 使用 S1M2 这类编号；程序按片处理，返回连续会话原文。',
     parameters: {
       question: { type: 'string' as const, required: true as const },
       refs: { type: 'array' as const, required: true as const, items: { type: 'string' as const } },
@@ -293,7 +318,7 @@ export function installPolluxRecallTool(
 ): () => void {
   const recall = new MemoryRecall(ctx, databasePath)
   return agent.ctx.tools.register(defineTool({
-    ...recallToolDefinition(recall),
+    ...recallToolDefinition(),
     output: {
       schema: {
         type: 'object',
@@ -304,6 +329,7 @@ export function installPolluxRecallTool(
           truncated: { type: 'boolean', required: true },
           stopReason: { type: 'string', required: true },
           irrelevantRefs: { type: 'array', required: true, items: { type: 'string' } },
+          unprocessedRefs: { type: 'array', required: true, items: { type: 'string' } },
         },
       },
       render: (_args, value) => [{ type: 'text' as const, text: JSON.stringify(value) }],
@@ -332,6 +358,7 @@ export function installPolluxRecallTool(
         truncated: result.truncated,
         stopReason: result.stopReason,
         irrelevantRefs: [...result.irrelevantRefs],
+        unprocessedRefs: [...result.unprocessedRefs],
       }
     },
   }))

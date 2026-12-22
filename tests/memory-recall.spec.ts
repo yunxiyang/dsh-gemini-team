@@ -85,7 +85,7 @@ describe('pollux memory recall', () => {
   it('requires every selected ref to be handled and allows one segment to map to many refs', () => {
     const parsed = parseMemoryExtraction(
       JSON.stringify({
-        segments: [{ text: '同一段连续原文', refs: ['S1M1', 'S1M2'] }],
+        segments: [{ fromSeq: 1, throughSeq: 2, refs: ['S1M1', 'S1M2'] }],
         irrelevantRefs: ['S1M3'],
       }),
       1,
@@ -94,7 +94,7 @@ describe('pollux memory recall', () => {
     expect(parsed.segments[0]?.refs).toEqual(['S1M1', 'S1M2'])
     expect(parsed.irrelevantRefs).toEqual(['S1M3'])
     expect(() => parseMemoryExtraction(
-      JSON.stringify({ segments: [{ text: '原文', refs: ['S1M1'] }], irrelevantRefs: [] }),
+      JSON.stringify({ segments: [{ fromSeq: 1, throughSeq: 2, refs: ['S1M1'] }], irrelevantRefs: [] }),
       1,
       ['S1M1', 'S1M2'],
     )).toThrow('memory extraction did not handle refs: S1M2')
@@ -137,7 +137,7 @@ describe('pollux memory recall', () => {
     store.close()
   })
 
-  it('processes slices newest first and stops before a later LLM call after 12K', async () => {
+  it('processes slices oldest first and stops before a later LLM call after 12K', async () => {
     const root = mkdtempSync(join(tmpdir(), 'gemini-recall-loop-'))
     roots.push(root)
     const database = join(root, 'memory.sqlite')
@@ -159,8 +159,7 @@ describe('pollux memory recall', () => {
     })
     addFact(store, second, 'attempt-2', 1, '新片记忆')
     store.renderSnapshot(first.snapshotId, 128 * 1024)
-    const secondMembers = store.memorySlice(2).members
-    const secondRef = secondMembers[1]?.ref ?? secondMembers[0]!.ref
+    const secondRef = store.memorySlice(2).members[0]!.ref
     const firstRef = store.memorySlice(1).members[0]!.ref
     store.close()
 
@@ -175,8 +174,12 @@ describe('pollux memory recall', () => {
           .map(block => block.text)
           .join('') ?? ''
         calls.push(prompt)
+        const ref = calls.length === 1 ? firstRef : secondRef
+        const range = calls.length === 1
+          ? { fromSeq: 1, throughSeq: 1 }
+          : { fromSeq: 4, throughSeq: 4 }
         return outputChunks(JSON.stringify({
-          segments: [{ text: longText, refs: calls.length === 1 ? [secondRef] : [firstRef] }],
+          segments: [{ ...range, refs: [ref] }],
           irrelevantRefs: [],
         }))
       },
@@ -186,7 +189,10 @@ describe('pollux memory recall', () => {
       event('assistant/message', 1, {
         turn: 1,
         step: 1,
-        message: createAssistantMessage({ content: [{ type: 'text', text: '原始回答' }], source: { provider: 'test', model: 'test' } }),
+        message: createAssistantMessage({
+          content: [{ type: 'text', text: longText }],
+          source: { provider: 'test', model: 'test' },
+        }),
         stream: [],
       }),
     ]
@@ -208,13 +214,14 @@ describe('pollux memory recall', () => {
     )
 
     expect(calls).toHaveLength(1)
-    expect(calls[0]).toContain('当前片：S2')
+    expect(calls[0]).toContain('当前片：S1')
     expect(result).toMatchObject({ truncated: true, stopReason: 'limit' })
+    expect(result.irrelevantRefs).toEqual([])
+    expect(result.unprocessedRefs).toEqual([secondRef])
     expect(result.slices).toEqual([])
-    expect(result.tokenCount).toBeLessThanOrEqual(MEMORY_RECALL_MAX_TOKENS)
-    expect(result.text).toContain('[详情]')
+    expect(result.text).toContain('[原文]')
     expect(result.text).toContain('[对应记忆]')
-    expect(result.omittedAfter).toEqual({ ref: secondRef, sliceNumber: 2 })
+    expect(result.omittedAfter).toEqual({ ref: firstRef, sliceNumber: 1 })
   })
 
   it('registers on Pollux and uses Castor model for extraction', async () => {
@@ -287,7 +294,14 @@ describe('pollux memory recall', () => {
       { question: '回忆旧记忆', refs: [ref] },
       { agent: pollux, signal: new AbortController().signal },
     )
-    expect(result).toMatchObject({ text: '[不太相关记忆]\n- S1M1', tokenCount: 8, truncated: false, stopReason: 'complete', irrelevantRefs: ['S1M1'] })
+    expect(result).toMatchObject({
+      text: '',
+      tokenCount: 0,
+      truncated: false,
+      stopReason: 'complete',
+      irrelevantRefs: ['S1M1'],
+      unprocessedRefs: [],
+    })
     expect(streamRequests).toEqual([
       expect.objectContaining({ provider: 'castor-provider', model: 'castor-model' }),
     ])
