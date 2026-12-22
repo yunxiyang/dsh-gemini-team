@@ -6,10 +6,27 @@ import {
   ContextCheckpoint,
 } from '../src/host/context-checkpoint.ts'
 
-function fixture(preset = 'castor') {
-  let totalTokens = 0
+function boundaryEvents(anchorTokens: number) {
+  return [
+    { type: 'compaction/end', data: {} },
+    {
+      type: 'assistant/message',
+      data: {
+        usage: {
+          inputTokens: anchorTokens,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+        },
+      },
+    },
+  ]
+}
+
+function fixture(preset = 'castor', anchorTokens = 0) {
+  let totalTokens = anchorTokens
   const guards: Array<(execution: never) => string | undefined> = []
-  const session = { id: 'castor-1', snapshotEvents: () => [{ type: 'compaction/end', data: {} }] }
+  const session = { id: 'castor-1', snapshotEvents: () => boundaryEvents(anchorTokens) }
   const agent = {
     id: 'castor-1',
     session,
@@ -46,10 +63,10 @@ function fixture(preset = 'castor') {
 function fixtureWithStore(store: {
   readCheckpoint: (id: string) => CheckpointState | null
   writeCheckpoint: (id: string, state: CheckpointState) => Promise<void>
-}, preset = 'castor') {
-  let totalTokens = 0
+}, preset = 'castor', anchorTokens = 0) {
+  let totalTokens = anchorTokens
   const guards: Array<(execution: never) => string | undefined> = []
-  const session = { id: 'castor-1', snapshotEvents: () => [{ type: 'compaction/end', data: {} }] }
+  const session = { id: 'castor-1', snapshotEvents: () => boundaryEvents(anchorTokens) }
   const agent = { id: 'castor-1', session, ctx: {} } as unknown as Agent
   const checkpoint = new ContextCheckpoint({
     tokenMeter: { measure: () => ({ totalTokens }) },
@@ -61,8 +78,7 @@ function fixtureWithStore(store: {
 
 describe('Castor context checkpoint', () => {
   it('triggers once when context growth first reaches 24K', () => {
-    const f = fixture()
-    f.setTokens(10_000)
+    const f = fixture('castor', 10_000)
     f.checkpoint.observe(f.agent, 1, 1)
 
     f.setTokens(10_000 + CONTEXT_GROWTH_LIMIT - 1)
@@ -75,8 +91,7 @@ describe('Castor context checkpoint', () => {
   })
 
   it('reanchors after notify_pollux and can trigger again after another 24K', () => {
-    const f = fixture()
-    f.setTokens(5_000)
+    const f = fixture('castor', 5_000)
     f.checkpoint.observe(f.agent, 1, 1)
     f.setTokens(5_000 + CONTEXT_GROWTH_LIMIT)
     f.checkpoint.observe(f.agent, 1, 2)
@@ -95,8 +110,7 @@ describe('Castor context checkpoint', () => {
   })
 
   it('keeps the checkpoint anchor across Castor turns and resumed Agent instances', () => {
-    const f = fixture()
-    f.setTokens(5_000)
+    const f = fixture('castor', 5_000)
     f.checkpoint.observe(f.agent, 1, 1)
     f.setTokens(5_000 + CONTEXT_GROWTH_LIMIT)
     f.checkpoint.observe(f.agent, 1, 2)
@@ -115,7 +129,7 @@ describe('Castor context checkpoint', () => {
     expect(f.checkpoint.pendingOf(resumed)).toBe(true)
   })
 
-  it('bootstraps an old session from the last notify_pollux or compaction boundary', () => {
+  it('bootstraps an old session from the last notify_pollux or compaction boundary', async () => {
     const events = [
       { type: 'compaction/end', data: {} },
       {
@@ -136,14 +150,16 @@ describe('Castor context checkpoint', () => {
       writeCheckpoint: async (id: string, state: CheckpointState) => { persisted.set(id, state) },
     } as never)
     checkpoint.observe(agent, 1, 1)
-    expect(persisted.get('castor-1')?.anchorTokens).toBe(187_851)
+    await vi.waitFor(() => {
+      expect(persisted.get('castor-1')?.anchorTokens).toBe(187_851)
+    })
     expect(checkpoint.pendingOf(agent)).toBe(false)
     total = 211_851
     checkpoint.observe(agent, 2, 1)
     expect(checkpoint.pendingOf(agent)).toBe(true)
   })
 
-  it('bootstraps an old session from the last notify_pollux result', () => {
+  it('bootstraps an old session from the last notify_pollux result', async () => {
     const events = [
       { type: 'tool/call', data: { callId: 'notify-1', name: 'notify_pollux' } },
       {
@@ -174,11 +190,13 @@ describe('Castor context checkpoint', () => {
     } as never)
 
     checkpoint.observe(agent, 1, 1)
-    expect(persisted.get('castor-1')?.anchorTokens).toBe(84_000)
+    await vi.waitFor(() => {
+      expect(persisted.get('castor-1')?.anchorTokens).toBe(84_000)
+    })
     expect(checkpoint.pendingOf(agent)).toBe(false)
   })
 
-  it('restores the checkpoint anchor from storage after a process restart', () => {
+  it('restores the checkpoint anchor from storage after a process restart', async () => {
     const persisted = new Map<string, CheckpointState>()
     const store = {
       readCheckpoint: (id: string) => persisted.get(id) ?? null,
@@ -186,23 +204,23 @@ describe('Castor context checkpoint', () => {
         persisted.set(id, state)
       },
     }
-    const first = fixtureWithStore(store)
-    first.setTokens(5_000)
+    const first = fixtureWithStore(store, 'castor', 5_000)
     first.checkpoint.observe(first.agent, 1, 1)
     first.setTokens(5_000 + CONTEXT_GROWTH_LIMIT)
     first.checkpoint.observe(first.agent, 1, 2)
     expect(first.checkpoint.pendingOf(first.agent)).toBe(true)
-    expect(persisted.get('castor-1')).toMatchObject({ anchorTokens: 5_000, pending: true })
+    await vi.waitFor(() => {
+      expect(persisted.get('castor-1')).toMatchObject({ anchorTokens: 5_000, pending: true })
+    })
 
-    const second = fixtureWithStore(store)
+    const second = fixtureWithStore(store, 'castor', 5_000)
     second.setTokens(5_000 + CONTEXT_GROWTH_LIMIT * 2)
     second.checkpoint.observe(second.agent, 2, 1)
     expect(second.checkpoint.pendingOf(second.agent)).toBe(true)
   })
 
   it('uses a global guard that denies only Castor while a checkpoint is pending', () => {
-    const f = fixture()
-    f.setTokens(5_000)
+    const f = fixture('castor', 5_000)
     f.checkpoint.observe(f.agent, 1, 1)
     f.setTokens(5_000 + CONTEXT_GROWTH_LIMIT)
     f.checkpoint.observe(f.agent, 1, 2)
