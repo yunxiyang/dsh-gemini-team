@@ -24,6 +24,7 @@ export interface MemoryRow {
   readonly sourceRef: string
   readonly eventTime: number
   readonly sourceSeq: number
+  readonly sourceSeqEnd: number | null
   readonly turn: number | null
   readonly step: number | null
 }
@@ -62,6 +63,27 @@ export interface SnapshotRow {
   readonly renderedText: string | null
   readonly tokenCount: number | null
   readonly factCount: number | null
+}
+
+export interface CompactionSegmentRange {
+  readonly sliceNumber: number
+  readonly attemptKey: string
+  readonly segmentIndex: number
+  readonly startSeq: number
+  readonly endSeq: number
+}
+
+export interface MemoryReferenceEntry {
+  readonly ref: string
+  readonly sliceNumber: number
+  readonly memberNumber: number
+  readonly memory: MemoryRow
+}
+
+export interface MemoryReferenceIndex {
+  readonly byRef: ReadonlyMap<string, MemoryReferenceEntry>
+  readonly byEvent: ReadonlyMap<string, MemoryReferenceEntry>
+  readonly bySlice: ReadonlyMap<number, readonly MemoryReferenceEntry[]>
 }
 
 export interface SegmentStateRow {
@@ -144,6 +166,7 @@ function rowMemory(value: unknown): MemoryRow {
     sourceRef: row.source_ref,
     eventTime: row.event_time,
     sourceSeq: row.source_seq,
+    sourceSeqEnd: numberOrNull(row.source_seq_end) ?? row.source_seq,
     turn: numberOrNull(row.turn),
     step: numberOrNull(row.step),
   }
@@ -234,6 +257,7 @@ export class PolluxMemoryStore {
         turn INTEGER,
         step INTEGER,
         source_seq INTEGER NOT NULL,
+        source_seq_end INTEGER,
         source_ref TEXT NOT NULL,
         run_id TEXT NOT NULL,
         window_index INTEGER NOT NULL DEFAULT 0,
@@ -271,6 +295,7 @@ export class PolluxMemoryStore {
         ON compaction_run(attempt_key, segment_index, stage, created_at);
     `)
     this.ensureColumn('memory_event', 'window_index', 'INTEGER NOT NULL DEFAULT 0')
+    this.ensureColumn('memory_event', 'source_seq_end', 'INTEGER')
     this.ensureColumn('compaction_run', 'window_index', 'INTEGER')
     this.ensureColumn('snapshot', 'slice_number', 'INTEGER')
     this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
@@ -536,12 +561,14 @@ export class PolluxMemoryStore {
         })
         const latest = sourceEntries.reduce((current, candidate) =>
           candidate.seq > current.seq ? candidate : current)
+        const first = sourceEntries.reduce((current, candidate) =>
+          candidate.seq < current.seq ? candidate : current)
         const eventKey = randomUUID()
         this.db.prepare(`
           INSERT INTO memory_event (
             event_key, session_id, statement, event_time, turn, step,
-            source_seq, source_ref, run_id, window_index, kind, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'summary', ?)
+            source_seq, source_seq_end, source_ref, run_id, window_index, kind, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'summary', ?)
         `).run(
           eventKey,
           this.sessionId,
@@ -549,6 +576,7 @@ export class PolluxMemoryStore {
           latest.time,
           latest.turn,
           latest.step,
+          first.seq,
           latest.seq,
           fact.sources.join(','),
           runId,
@@ -560,7 +588,8 @@ export class PolluxMemoryStore {
           statement: fact.statement,
           sourceRef: fact.sources.join(','),
           eventTime: latest.time,
-          sourceSeq: latest.seq,
+          sourceSeq: first.seq,
+          sourceSeqEnd: latest.seq,
           turn: latest.turn,
           step: latest.step,
           ref: '',
@@ -580,7 +609,7 @@ export class PolluxMemoryStore {
 
   summaryEventsForRun(runId: string): RecordedFact[] {
     const rows = this.db.prepare(`
-      SELECT event_key, statement, source_ref, event_time, source_seq, turn, step
+      SELECT event_key, statement, source_ref, event_time, source_seq, source_seq_end, turn, step
       FROM memory_event
       WHERE run_id = ? AND kind = 'summary'
       ORDER BY created_at ASC
@@ -595,7 +624,7 @@ export class PolluxMemoryStore {
   snapshotHistory(snapshotId: string): MemoryRow[] {
     return this.db.prepare(`
       SELECT e.event_key, e.statement, e.source_ref, e.event_time,
-             e.source_seq, e.turn, e.step
+             e.source_seq, e.source_seq_end, e.turn, e.step
       FROM memory_event e
       JOIN snapshot_fact m ON m.event_key = e.event_key
       WHERE m.snapshot_id = ?
@@ -607,7 +636,7 @@ export class PolluxMemoryStore {
     const firstWindow = Math.max(0, beforeWindow - windowSize)
     return this.db.prepare(`
       SELECT e.event_key, e.statement, e.source_ref, e.event_time,
-             e.source_seq, e.turn, e.step
+             e.source_seq, e.source_seq_end, e.turn, e.step
       FROM memory_event e
       JOIN snapshot_fact m ON m.event_key = e.event_key
       WHERE m.snapshot_id = ?
@@ -663,10 +692,14 @@ export class PolluxMemoryStore {
           return row
         })
         const sourceRefs = new Set(fact.sourceRef.split(',').filter(Boolean))
+        const sourceSeqs: number[] = [fact.sourceSeq, fact.sourceSeqEnd ?? fact.sourceSeq]
         for (const previous of prior) {
           for (const ref of previous.sourceRef.split(',').filter(Boolean)) sourceRefs.add(ref)
+          sourceSeqs.push(previous.sourceSeq, previous.sourceSeqEnd ?? previous.sourceSeq)
         }
         const sourceRef = [...sourceRefs].join(',')
+        const sourceSeq = Math.min(...sourceSeqs)
+        const sourceSeqEnd = Math.max(...sourceSeqs)
         let activeEventKey: string
         let activeRow: MemoryRow
         if (result.text === fact.statement && prior.length === 0) {
@@ -677,8 +710,8 @@ export class PolluxMemoryStore {
           this.db.prepare(`
             INSERT INTO memory_event (
               event_key, session_id, statement, event_time, turn, step,
-              source_seq, source_ref, run_id, window_index, kind, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'merged', ?)
+              source_seq, source_seq_end, source_ref, run_id, window_index, kind, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'merged', ?)
           `).run(
             activeEventKey,
             this.sessionId,
@@ -686,7 +719,8 @@ export class PolluxMemoryStore {
             fact.eventTime,
             fact.turn,
             fact.step,
-            fact.sourceSeq,
+            sourceSeq,
+            sourceSeqEnd,
             sourceRef,
             runId,
             windowIndex,
@@ -698,7 +732,8 @@ export class PolluxMemoryStore {
             statement: result.text,
             sourceRef,
             eventTime: fact.eventTime,
-            sourceSeq: fact.sourceSeq,
+            sourceSeq,
+            sourceSeqEnd,
             turn: fact.turn,
             step: fact.step,
           }
@@ -726,22 +761,46 @@ export class PolluxMemoryStore {
   }
 
   resolveMemoryRef(ref: string): ResolvedMemoryRef {
-    const match = /^S(\d+)M(\d+)$/u.exec(ref)
-    if (match === null) throw new Error(`invalid pollux memory reference ${ref}`)
-    const sliceNumber = Number(match[1])
-    const memberNumber = Number(match[2])
-    const snapshot = this.snapshotBySliceNumber(sliceNumber)
-    if (snapshot === null) throw new Error(`pollux memory slice ${sliceNumber} is unavailable`)
-    const members = this.snapshotMembers(snapshot)
-    const memory = members[memberNumber - 1]
-    if (memory === undefined) throw new Error(`pollux memory reference ${ref} is unavailable`)
-    return { ref, sliceNumber, memberNumber, memory, snapshot }
+    this.assertMemoryReference(ref)
+    const entry = this.memoryReferenceIndex().byRef.get(ref)
+    if (entry === undefined) throw new Error(`pollux memory reference ${ref} is unavailable`)
+    return {
+      ...entry,
+      memory: this.snapshotMemory(entry),
+      snapshot: this.snapshotForSlice(entry.sliceNumber),
+    }
   }
 
-  memorySlice(sliceNumber: number): SnapshotSlice {
-    const snapshot = this.snapshotBySliceNumber(sliceNumber)
-    if (snapshot === null) throw new Error(`pollux memory slice ${sliceNumber} is unavailable`)
-    const members = this.snapshotMembers(snapshot)
+  resolveMemoryRefs(
+    refs: readonly string[],
+    index: MemoryReferenceIndex = this.memoryReferenceIndex(),
+  ): ResolvedMemoryRef[] {
+    for (const ref of refs) this.assertMemoryReference(ref)
+    return refs.map(ref => {
+      const entry = index.byRef.get(ref)
+      if (entry === undefined) throw new Error(`pollux memory reference ${ref} is unavailable`)
+      return {
+        ...entry,
+        memory: this.snapshotMemory(entry),
+        snapshot: this.snapshotForSlice(entry.sliceNumber),
+      }
+    })
+  }
+
+  private assertMemoryReference(ref: string): void {
+    if (!/^S\d+M\d+$/u.test(ref)) throw new Error(`invalid pollux memory reference ${ref}`)
+  }
+
+  private snapshotMemory(entry: MemoryReferenceEntry): SnapshotMemoryRow {
+    return { ...entry.memory, memberNumber: entry.memberNumber, ref: entry.ref }
+  }
+
+  memorySlice(
+    sliceNumber: number,
+    index: MemoryReferenceIndex = this.memoryReferenceIndex(),
+  ): SnapshotSlice {
+    const snapshot = this.snapshotForSlice(sliceNumber)
+    const members = (index.bySlice.get(sliceNumber) ?? []).map(entry => this.snapshotMemory(entry))
     return {
       snapshot,
       sliceNumber,
@@ -750,52 +809,143 @@ export class PolluxMemoryStore {
     }
   }
 
-  private snapshotBySliceNumber(sliceNumber: number): SnapshotRow | null {
-    if (!Number.isSafeInteger(sliceNumber) || sliceNumber <= 0) return null
-    const all = this.db.prepare(`
-      SELECT snapshot_id, slice_number FROM snapshot
-      WHERE session_id = ?
-      ORDER BY created_at ASC, snapshot_id ASC
-    `).all(this.sessionId) as Array<Record<string, unknown>>
-    const unnumbered = all.filter(row => {
-      const assigned = numberOrNull(row.slice_number)
-      return assigned === null || assigned <= 0
-    })
-    if (unnumbered.length > 0) {
-      const max = all.reduce((highest, row) => Math.max(highest, numberOrNull(row.slice_number) ?? 0), 0)
-      for (const [index, row] of unnumbered.entries()) {
-        if (typeof row.snapshot_id !== 'string') continue
-        this.db.prepare(`
-          UPDATE snapshot SET slice_number = ?, updated_at = ? WHERE snapshot_id = ?
-        `).run(max + index + 1, now(), row.snapshot_id)
+  dynamicCompactionSegments(): CompactionSegmentRange[] {
+    const rows = this.db.prepare(`
+      SELECT attempt_key, segment_index, segment_start_seq, segment_end_seq
+      FROM compaction_run
+      WHERE session_id = ? AND stage = 'summary' AND status = 'completed' AND applied = 1
+      ORDER BY segment_start_seq ASC, segment_end_seq ASC, attempt_key ASC, segment_index ASC
+    `).all(this.sessionId) as Array<{
+      attempt_key: string
+      segment_index: number
+      segment_start_seq: number
+      segment_end_seq: number
+    }>
+    const ranges: CompactionSegmentRange[] = []
+    for (const row of rows) {
+      const range = {
+        sliceNumber: ranges.length + 1,
+        attemptKey: row.attempt_key,
+        segmentIndex: row.segment_index,
+        startSeq: row.segment_start_seq,
+        endSeq: row.segment_end_seq,
       }
+      const overlaps = ranges.some(previous =>
+        previous.startSeq <= range.endSeq && range.startSeq <= previous.endSeq)
+      if (overlaps) continue
+      const hasMemory = this.db.prepare(`
+        SELECT 1 FROM memory_event
+        WHERE session_id = ? AND run_id IN (
+          SELECT run_id FROM compaction_run
+          WHERE session_id = ? AND attempt_key = ? AND segment_index = ?
+            AND stage = 'summary' AND status = 'completed' AND applied = 1
+        ) LIMIT 1
+      `).get(this.sessionId, this.sessionId, range.attemptKey, range.segmentIndex)
+      if (hasMemory === undefined) continue
+      ranges.push(range)
     }
-    const snapshot = rowSnapshot(this.db.prepare(`
-      SELECT snapshot_id, slice_number, session_id, attempt_key, status, compaction_id,
-             source_start_seq, source_through_seq, surface_start_seq, surface_end_seq,
-             rendered_text, token_count, fact_count
-      FROM snapshot
-      WHERE session_id = ? AND slice_number = ?
-    `).get(this.sessionId, sliceNumber))
+    return ranges
+  }
+
+  compactionSegmentForSlice(sliceNumber: number): CompactionSegmentRange {
+    const range = this.dynamicCompactionSegments()[sliceNumber - 1]
+    if (range === undefined) throw new Error(`pollux memory slice ${sliceNumber} is unavailable`)
+    return range
+  }
+
+  private snapshotForSlice(sliceNumber: number): SnapshotRow {
+    const snapshot = this.snapshotForSegment(this.compactionSegmentForSlice(sliceNumber))
+    if (snapshot === null) throw new Error(`pollux memory slice ${sliceNumber} has no snapshot`)
     return snapshot
   }
 
-  private snapshotMembers(snapshot: SnapshotRow): SnapshotMemoryRow[] {
-    const sliceNumber = this.ensureSliceNumber(snapshot)
-    const memberNumbers = this.memberNumbers(snapshot.snapshotId)
-    return this.db.prepare(`
-      SELECT e.event_key, e.statement, e.source_ref, e.event_time,
-             e.source_seq, e.turn, e.step
-      FROM memory_event e
-      JOIN snapshot_fact m ON m.event_key = e.event_key
-      WHERE m.snapshot_id = ?
-    `).all(snapshot.snapshotId).map(rowMemory).map(row => {
-      const memberNumber = memberNumbers.get(row.eventKey)
-      if (memberNumber === undefined) {
-        throw new Error(`pollux memory snapshot ${snapshot.snapshotId} has no member number for ${row.eventKey}`)
+  private snapshotForSegment(range: CompactionSegmentRange): SnapshotRow | null {
+    return this.snapshotById(String((this.db.prepare(`
+      SELECT snapshot_id FROM snapshot
+      WHERE session_id = ? AND attempt_key = ? AND source_start_seq <= ? AND source_through_seq >= ?
+      ORDER BY created_at DESC LIMIT 1
+    `).get(this.sessionId, range.attemptKey, range.startSeq, range.endSeq) as { snapshot_id: string } | undefined)?.snapshot_id ?? ''))
+  }
+
+  memoryReferenceIndex(): MemoryReferenceIndex {
+    const segments = this.dynamicCompactionSegments()
+    const ownerByEvent = this.memoryEventOwnerSlices(segments)
+    const byRef = new Map<string, MemoryReferenceEntry>()
+    const byEvent = new Map<string, MemoryReferenceEntry>()
+    const bySlice = new Map<number, MemoryReferenceEntry[]>()
+    for (const range of segments) {
+      const entries = this.segmentMembers(range).map((memory, index) => ({
+        ref: `S${range.sliceNumber}M${index + 1}`,
+        sliceNumber: range.sliceNumber,
+        memberNumber: index + 1,
+        memory,
+      }))
+      bySlice.set(range.sliceNumber, entries)
+      for (const entry of entries) {
+        if (byRef.has(entry.ref)) throw new Error(`duplicate pollux memory reference ${entry.ref}`)
+        byRef.set(entry.ref, entry)
+        const ownerSlice = ownerByEvent.get(entry.memory.eventKey)
+        if (ownerSlice === entry.sliceNumber || !byEvent.has(entry.memory.eventKey)) {
+          byEvent.set(entry.memory.eventKey, entry)
+        }
       }
-      return { ...row, memberNumber, ref: `S${String(sliceNumber)}M${String(memberNumber)}` }
-    }).sort((left, right) => left.memberNumber - right.memberNumber)
+    }
+    return { byRef, byEvent, bySlice }
+  }
+
+  private memoryEventOwnerSlices(segments: readonly CompactionSegmentRange[]): ReadonlyMap<string, number> {
+    const sliceBySegment = new Map(segments.map(range => [
+      `${range.attemptKey}\0${range.segmentIndex}`,
+      range.sliceNumber,
+    ]))
+    const rows = this.db.prepare(`
+      SELECT e.event_key, r.attempt_key, r.segment_index
+      FROM memory_event e
+      JOIN compaction_run r ON r.run_id = e.run_id AND r.session_id = e.session_id
+      WHERE e.session_id = ?
+    `).all(this.sessionId) as Array<{
+      event_key: string
+      attempt_key: string
+      segment_index: number
+    }>
+    const owners = new Map<string, number>()
+    for (const row of rows) {
+      const sliceNumber = sliceBySegment.get(`${row.attempt_key}\0${row.segment_index}`)
+      if (sliceNumber !== undefined) owners.set(row.event_key, sliceNumber)
+    }
+    return owners
+  }
+
+  segmentMembers(range: CompactionSegmentRange): MemoryRow[] {
+    const values = this.db.prepare(`
+      WITH source AS (
+        SELECT e.event_key
+        FROM memory_event e
+        WHERE e.session_id = ?
+          AND e.source_seq >= ? AND COALESCE(e.source_seq_end, e.source_seq) <= ?
+          AND e.run_id IN (
+            SELECT run_id FROM compaction_run
+            WHERE session_id = ? AND attempt_key = ? AND segment_index = ?
+              AND stage = 'summary' AND status = 'completed' AND applied = 1
+          )
+      ),
+      current_links AS (
+        SELECT l.from_event_key, l.to_event_key,
+               ROW_NUMBER() OVER (PARTITION BY l.from_event_key ORDER BY l.id DESC) AS rank
+        FROM memory_link l
+        JOIN source s ON s.event_key = l.from_event_key
+        WHERE l.relation IN ('rewritten_to', 'merged_into', 'superseded_by')
+      )
+      SELECT e.event_key, e.statement, e.source_ref, e.event_time,
+             e.source_seq, e.source_seq_end, e.turn, e.step
+      FROM memory_event e
+      JOIN (
+        SELECT COALESCE((SELECT to_event_key FROM current_links WHERE from_event_key = s.event_key AND rank = 1 LIMIT 1), s.event_key) AS event_key
+        FROM source s
+      ) current ON current.event_key = e.event_key
+      ORDER BY e.event_time ASC, e.source_seq ASC, e.event_key ASC
+    `).all(this.sessionId, range.startSeq, range.endSeq, this.sessionId, range.attemptKey, range.segmentIndex)
+    return values.map(rowMemory)
   }
 
   renderSnapshot(snapshotId: string, maxTokens: number): {
@@ -808,36 +958,61 @@ export class PolluxMemoryStore {
     }
     const snapshot = this.snapshotById(snapshotId)
     if (snapshot === null) throw new Error(`pollux memory snapshot ${snapshotId} is unavailable`)
-    const sliceNumber = this.ensureSliceNumber(snapshot)
-    const memberNumbers = this.memberNumbers(snapshotId)
-    const rows = this.db.prepare(`
-      SELECT e.event_key, e.statement, e.source_ref, e.event_time,
-             e.source_seq, e.turn, e.step
-      FROM memory_event e
-      JOIN snapshot_fact m ON m.event_key = e.event_key
+    const visibleRows = this.db.prepare(`
+      SELECT m.event_key AS event_key, e.statement AS statement, e.source_ref AS source_ref,
+             e.event_time AS event_time, e.source_seq AS source_seq,
+             e.source_seq_end AS source_seq_end, e.turn AS turn, e.step AS step
+      FROM snapshot_fact m
+      JOIN memory_event e ON e.event_key = m.event_key
       WHERE m.snapshot_id = ?
-      ORDER BY e.event_time DESC, e.source_seq DESC
-    `).all(snapshotId).map(rowMemory).map(row => ({
-      ...row,
-      memberNumber: memberNumbers.get(row.eventKey),
-    }))
-    const lines = rows.map(row => {
-      const line = `- S${String(sliceNumber)}M${String(row.memberNumber)} ${row.statement}\n`
-      return { ...row, line, lineTokens: tokensOf(line) }
-    })
-    const totalTokens = lines.reduce((total, row) => total + row.lineTokens, 0)
+    `).all(snapshotId).map(rowMemory)
+    const visible = new Map(visibleRows.map(row => [row.eventKey, row]))
+    const members = this.memoryReferenceIndex().byEvent
+    const referenced: Array<MemoryRow & { readonly ref: string; readonly line: string; readonly lineTokens: number }> = []
+    for (const [eventKey, actual] of visible) {
+      let member = members.get(eventKey)
+      let current = eventKey
+      for (let depth = 0; member === undefined && depth < 8; depth += 1) {
+        const link = this.db.prepare(`
+          SELECT from_event_key FROM memory_link
+          WHERE to_event_key = ? AND relation IN ('rewritten_to', 'merged_into', 'superseded_by')
+          LIMIT 1
+        `).get(current) as { from_event_key: string } | undefined
+        if (link === undefined) break
+        current = link.from_event_key
+        member = members.get(current)
+      }
+      if (member === undefined) {
+        throw new Error(`pollux memory snapshot ${snapshotId}: memory ${eventKey} is not in a completed compaction segment`)
+      }
+      const line = `- ${member.ref} ${actual.statement}\n`
+      referenced.push({
+        ...actual,
+        ...member.memory,
+        statement: actual.statement,
+        ref: member.ref,
+        line,
+        lineTokens: tokensOf(line),
+      })
+    }
+    referenced.sort((left, right) =>
+      left.eventTime - right.eventTime
+      || left.sourceSeq - right.sourceSeq
+      || left.ref.localeCompare(right.ref))
+    const totalTokens = referenced.reduce((total, row) => total + row.lineTokens, 0)
     const threshold = Math.floor(maxTokens / 2)
     const keepBudget = totalTokens >= threshold
       ? Math.floor(maxTokens / 4)
       : Number.POSITIVE_INFINITY
     const kept: Array<MemoryRow & { readonly line: string; readonly lineTokens: number }> = []
     let tokenCount = 0
-    for (const row of lines) {
+    for (let index = referenced.length - 1; index >= 0; index -= 1) {
+      const row = referenced[index]!
       if (kept.length > 0 && tokenCount + row.lineTokens > keepBudget) break
       kept.push(row)
       tokenCount += row.lineTokens
     }
-    kept.sort((left, right) => left.eventTime - right.eventTime || left.sourceSeq - right.sourceSeq)
+    kept.reverse()
     const text = kept.map(row => row.line).join('')
     this.db.prepare(`
       UPDATE snapshot
@@ -845,58 +1020,6 @@ export class PolluxMemoryStore {
       WHERE snapshot_id = ?
     `).run(text, tokenCount, kept.length, now(), snapshotId)
     return { text, tokenCount, factCount: kept.length }
-  }
-
-  private ensureSliceNumber(snapshot: SnapshotRow): number {
-    if (snapshot.sliceNumber > 0) return snapshot.sliceNumber
-    const max = this.db.prepare(`
-      SELECT MAX(slice_number) AS slice_number FROM snapshot WHERE session_id = ?
-    `).get(this.sessionId)
-    const existing = max !== null && typeof max === 'object' && !Array.isArray(max)
-      ? numberOrNull((max as Record<string, unknown>).slice_number) ?? 0
-      : 0
-    if (existing > 0) {
-      const unnumbered = this.db.prepare(`
-        SELECT snapshot_id FROM snapshot
-        WHERE session_id = ? AND (slice_number IS NULL OR slice_number <= 0)
-        ORDER BY created_at ASC, snapshot_id ASC
-      `).all(this.sessionId) as Array<Record<string, unknown>>
-      const assigned = unnumbered.findIndex(row => row.snapshot_id === snapshot.snapshotId)
-      if (assigned !== -1) {
-        const slice = existing + assigned + 1
-        this.db.prepare(`
-          UPDATE snapshot SET slice_number = ?, updated_at = ? WHERE snapshot_id = ?
-        `).run(slice, now(), snapshot.snapshotId)
-        return slice
-      }
-    }
-    const rows = this.db.prepare(`
-      SELECT snapshot_id, slice_number FROM snapshot
-      WHERE session_id = ?
-      ORDER BY created_at ASC, snapshot_id ASC
-    `).all(this.sessionId) as Array<Record<string, unknown>>
-    let slice = 0
-    for (const row of rows) {
-      slice += 1
-      if (row.snapshot_id === snapshot.snapshotId) {
-        this.db.prepare(`
-          UPDATE snapshot SET slice_number = ?, updated_at = ? WHERE snapshot_id = ?
-        `).run(slice, now(), snapshot.snapshotId)
-        return slice
-      }
-    }
-    throw new Error(`pollux memory snapshot ${snapshot.snapshotId} is missing from its session`)
-  }
-
-  private memberNumbers(snapshotId: string): Map<string, number> {
-    const rows = this.db.prepare(`
-      SELECT f.event_key
-      FROM snapshot_fact f
-      JOIN memory_event e ON e.event_key = f.event_key
-      WHERE f.snapshot_id = ?
-      ORDER BY e.event_time ASC, e.source_seq ASC, f.event_key ASC
-    `).all(snapshotId) as Array<Record<string, unknown>>
-    return new Map(rows.map((row, index) => [String(row.event_key), index + 1]))
   }
 
   markPending(snapshotId: string, compactionId: string, checkpointSeq: SessionSeq | null = null): void {

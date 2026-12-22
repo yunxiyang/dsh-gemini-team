@@ -158,7 +158,8 @@ export class MemoryRecall {
     const uniqueRefs = [...new Set(input.refs.map(ref => ref.trim()).filter(ref => ref !== ''))]
     if (uniqueRefs.length === 0) throw new Error('memory recall refs are empty')
     const store = this.store(session.sessionId)
-    const resolved = uniqueRefs.map(ref => store.resolveMemoryRef(ref))
+    const referenceIndex = store.memoryReferenceIndex()
+    const resolved = store.resolveMemoryRefs(uniqueRefs, referenceIndex)
     const groups = groupedSlices(resolved)
     const segments: MemoryRecallSegment[] = []
     const irrelevantRefs = new Set<string>()
@@ -168,8 +169,15 @@ export class MemoryRecall {
     for (const group of groups) {
       signal.throwIfAborted()
       const sliceNumber = group[0]!.sliceNumber
-      const slice = store.memorySlice(sliceNumber)
-      const sourceText = await this.sliceSource(session.sessionId, sliceNumber, signal)
+      const range = store.compactionSegmentForSlice(sliceNumber)
+      const slice = store.memorySlice(sliceNumber, referenceIndex)
+      const sourceText = await this.sliceSource(
+        session.sessionId,
+        sliceNumber,
+        range.startSeq,
+        range.endSeq,
+        signal,
+      )
       const prompt = memoryExtractionPrompt({
         question: input.question,
         sliceNumber,
@@ -232,12 +240,17 @@ export class MemoryRecall {
     return store
   }
 
-  private async sliceSource(sessionId: string, sliceNumber: number, signal: AbortSignal): Promise<string> {
-    const slice = this.store(sessionId).memorySlice(sliceNumber)
+  private async sliceSource(
+    sessionId: string,
+    sliceNumber: number,
+    startSeq: number,
+    endSeq: number,
+    signal: AbortSignal,
+  ): Promise<string> {
     using observation = await this.ctx.sessionQuery.observeSession(SessionId(sessionId), { signal })
     const events = observation.events.filter(event => (
-      Number(event.seq) >= slice.snapshot.sourceStartSeq
-      && Number(event.seq) <= slice.snapshot.sourceThroughSeq
+      Number(event.seq) >= startSeq
+      && Number(event.seq) <= endSeq
     ))
     return sliceSourceText(sliceNumber, events)
   }

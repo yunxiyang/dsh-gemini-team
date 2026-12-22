@@ -487,7 +487,7 @@ describe('pollux memory store', () => {
     expect(rendered).toMatchObject({
       tokenCount: totalTokens,
       factCount: 4,
-      text: statements.map((statement, index) => `- S1M${index + 1} ${statement}\n`).join(''),
+      text: statements.map((statement, index) => `- S${index + 1}M1 ${statement}\n`).join(''),
     })
     expect(store.snapshotHistory(snapshot.snapshotId)).toHaveLength(4)
     store.close()
@@ -519,7 +519,7 @@ describe('pollux memory store', () => {
     expect(rendered).toMatchObject({
       tokenCount: memoryLineTokens(`S1M3 ${statements[2]!}`) + memoryLineTokens(`S1M4 ${statements[3]!}`),
       factCount: 2,
-      text: statements.slice(2).map((statement, index) => `- S1M${index + 3} ${statement}\n`).join(''),
+      text: statements.slice(2).map((statement, index) => `- S${index + 3}M1 ${statement}\n`).join(''),
     })
     expect(store.snapshotHistory(snapshot.snapshotId)).toHaveLength(4)
     const db = new DatabaseSync(store.path)

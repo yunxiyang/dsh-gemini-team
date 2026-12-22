@@ -30,11 +30,12 @@ function addFact(
   index: number,
   statement: string,
 ): void {
+  const sourceSeq = Number(snapshot.sourceStartSeq) + index
   const segment = {
     index,
     entries: [],
-    startSeq: SessionSeq(index + 1),
-    endSeq: SessionSeq(index + 1),
+    startSeq: SessionSeq(sourceSeq),
+    endSeq: SessionSeq(sourceSeq),
     startTurn: index + 1,
     endTurn: index + 1,
     startStep: 1,
@@ -46,8 +47,8 @@ function addFact(
     statement,
     sources: ['E0001'],
   }], new Map([['E0001', {
-    seq: SessionSeq(index + 1),
-    time: index + 1,
+    seq: SessionSeq(sourceSeq),
+    time: sourceSeq + 1,
     turn: index + 1,
     step: 1,
     role: 'user',
@@ -109,7 +110,7 @@ describe('pollux memory recall', () => {
     expect(parsed.irrelevantRefs).toEqual(['S1M1', 'S1M2'])
   })
 
-  it('resolves S/M references to stable memory positions', () => {
+  it('resolves S/M references with per-segment member numbering', () => {
     const root = mkdtempSync(join(tmpdir(), 'gemini-recall-ref-'))
     roots.push(root)
     const database = join(root, 'memory.sqlite')
@@ -125,14 +126,14 @@ describe('pollux memory recall', () => {
     addFact(store, snapshot, 'attempt-1', 1, '第二条记忆')
     store.renderSnapshot(snapshot.snapshotId, 128 * 1024)
 
-    const resolved = store.resolveMemoryRef('S1M2')
+    const resolved = store.resolveMemoryRef('S2M1')
 
     expect(resolved.memory.statement).toBe('第二条记忆')
     expect(resolved.memory.turn).toBe(2)
     expect(resolved.memory.step).toBe(1)
     expect(resolved.memory.sourceSeq).toBe(2)
     expect(store.memorySlice(1).text).toContain('- S1M1 第一条记忆')
-    expect(store.memorySlice(1).text).toContain('- S1M2 第二条记忆')
+    expect(store.memorySlice(2).text).toContain('- S2M1 第二条记忆')
     store.close()
   })
 
