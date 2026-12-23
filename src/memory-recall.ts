@@ -220,7 +220,12 @@ export class MemoryRecall {
     const resolved = store.resolveMemoryRefs(uniqueRefs)
     for (const item of resolved) {
       const supplied = memoryByRef.get(item.ref)
-      if (supplied === undefined || item.memory.statement.trim() === supplied.content) continue
+      const suppliedText = supplied?.content.trim()
+      const expected = item.memory.statement.trim()
+      const suppliedBody = suppliedText?.startsWith(`${item.ref} `)
+        ? suppliedText.slice(item.ref.length + 1).trim()
+        : suppliedText
+      if (suppliedBody === expected) continue
       throw new Error(
         `召回工具实现有问题：记忆编号 ${item.ref} 对应的数据库记忆内容与传入内容不一致。请通知用户修改工具；继续重试会持续失败。`,
       )
@@ -332,7 +337,7 @@ async function castorLlmTarget(ctx: Context, castorId: SessionId): Promise<{ pro
 export function recallToolDefinition() {
   return {
     name: 'recall_memory',
-    description: '除非用户指定，否则不要调用。根据用户指定的问题，用 memories 里的记忆编号和对应的记忆原文调用；传入记忆编号和将要召回的完整记忆内容。程序按片处理，返回保留 seq、type、role 和 source 的结构化原文。',
+    description: '除非用户指定，否则不要调用。根据用户指定的问题，用 memories 里的记忆编号和对应的记忆原文调用；ref 填记忆编号，content 只填去掉编号后的记忆正文，不要带编号前缀。程序按片处理，返回保留 seq、type、role 和 source 的结构化原文。',
     parameters: {
       question: { type: 'string' as const, required: true as const },
       memories: {

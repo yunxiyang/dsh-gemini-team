@@ -345,6 +345,49 @@ describe('pollux memory recall', () => {
     )).rejects.toThrow('召回工具实现有问题：记忆编号 S1M1 对应的数据库记忆内容与传入内容不一致。请通知用户修改工具；继续重试会持续失败。')
   })
 
+  it('accepts recalled content that includes its reference prefix', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'gemini-recall-prefix-'))
+    roots.push(root)
+    const database = join(root, 'memory.sqlite')
+    const store = new PolluxMemoryStore('session-recall', database)
+    const snapshot = store.openAttempt({
+      attemptKey: 'attempt-prefix', sourceStartSeq: 0, sourceThroughSeq: 1,
+      surfaceStartSeq: 0, surfaceEndSeq: 1,
+    })
+    addFact(store, snapshot, 'attempt-prefix', 0, '数据库中的记忆')
+    const ref = store.memorySlice(1).members[0]!.ref
+    store.close()
+
+    const ctx = {
+      sessionQuery: {
+        observeSession: async () => ({
+          events: [
+            event('user/message', 0, createUserMessage({ content: [{ type: 'text', text: '旧记忆原文' }], source: { kind: 'user' } }) as never),
+            event('assistant/message', 1, {
+              turn: 1,
+              step: 1,
+              message: createAssistantMessage({ content: [{ type: 'text', text: '相关原文' }], source: { provider: 'test', model: 'test' } }),
+              stream: [],
+            }),
+          ],
+          [Symbol.dispose]: () => undefined,
+        }),
+      },
+    } as never
+    const recall = new MemoryRecall(ctx, () => database)
+    const llm: MemoryRecallLlm = {
+      provider: 'test', model: 'test',
+      stream: () => outputChunks(JSON.stringify({ segments: [], irrelevantRefs: [ref] })),
+    }
+
+    await expect(recall.recall(
+      { sessionId: 'session-recall' },
+      { question: '回忆', memories: [{ ref, content: `${ref} 数据库中的记忆` }] },
+      llm,
+      new AbortController().signal,
+    )).resolves.toMatchObject({ irrelevantRefs: [ref] })
+  })
+
   it('uses persisted Castor model selection when Castor is not live', async () => {
     const root = mkdtempSync(join(tmpdir(), 'gemini-recall-projected-'))
     roots.push(root)
