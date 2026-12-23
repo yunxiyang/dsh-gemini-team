@@ -48,7 +48,7 @@ export class ContextCheckpoint {
     return this.ctx.tools.guard(execution => this.guard(execution))
   }
 
-  private initialAnchor(agent: Agent): number {
+  private initialAnchor(agent: Agent): number | null {
     const events = agent.session.snapshotEvents()
     const callNames = new Map<string, string>()
     for (const event of events) {
@@ -87,7 +87,7 @@ export class ContextCheckpoint {
         return anchor.tokens + replayContextTokensThrough(events, anchor.index)
       }
     }
-    throw new Error(`Session ${agent.session.id}: no notify_pollux result or compaction boundary for checkpoint initialization`)
+    return null
   }
 
   private actualContextTokens(agent: Agent): number {
@@ -98,8 +98,8 @@ export class ContextCheckpoint {
     const stateKey = agent.session.id
     const previous = this.stateOf(stateKey)
     if (previous === undefined) {
-      const anchorTokens = this.initialAnchor(agent)
       const totalTokens = this.actualContextTokens(agent)
+      const anchorTokens = this.initialAnchor(agent) ?? totalTokens
       this.save(stateKey, {
         schemaVersion: 1,
         anchorTokens,

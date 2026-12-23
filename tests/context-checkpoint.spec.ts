@@ -326,15 +326,31 @@ describe('Castor context checkpoint', () => {
     dispose()
   })
 
-  it('rejects checkpoint initialization when no boundary exists', () => {
+  it('bootstraps checkpoint initialization from the current size when no boundary exists', async () => {
     const session = { id: 'castor-1', snapshotEvents: () => [] }
     const agent = { id: 'castor-1', session, ctx: {} } as unknown as Agent
+    const persisted = new Map<string, CheckpointState>()
+    let total = 5_000
     const checkpoint = new ContextCheckpoint({
-      tokenMeter: { measure: () => ({ totalTokens: 5_000 }) },
+      tokenMeter: { measure: () => ({ totalTokens: total }) },
       tools: { guard: () => () => undefined },
       agentPresets: { composedPreset: () => 'castor' },
+    } as never, {
+      readCheckpoint: (id: string) => persisted.get(id) ?? null,
+      writeCheckpoint: async (id: string, state: CheckpointState) => { persisted.set(id, state) },
     } as never)
 
-    expect(() => checkpoint.observe(agent, 1, 1)).toThrow(/no notify_pollux result or compaction boundary/)
+    checkpoint.observe(agent, 1, 1)
+    await vi.waitFor(() => {
+      expect(persisted.get('castor-1')).toMatchObject({ anchorTokens: 5_000, pending: false })
+    })
+
+    total = 5_000 + CONTEXT_GROWTH_LIMIT - 1
+    checkpoint.observe(agent, 1, 2)
+    expect(checkpoint.pendingOf(agent)).toBe(false)
+
+    total = 5_000 + CONTEXT_GROWTH_LIMIT
+    checkpoint.observe(agent, 1, 3)
+    expect(checkpoint.pendingOf(agent)).toBe(true)
   })
 })
