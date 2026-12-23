@@ -22,7 +22,12 @@ export const MEMORY_RECALL_MAX_TOKENS = 12 * 1024
 
 export interface MemoryRecallInput {
   readonly question: string
-  readonly refs: readonly string[]
+  readonly memories: readonly MemoryRecallItem[]
+}
+
+export interface MemoryRecallItem {
+  readonly ref: string
+  readonly content: string
 }
 
 export interface MemoryRecallSegment extends MemoryExtractionSegment {
@@ -197,10 +202,29 @@ export class MemoryRecall {
     signal: AbortSignal,
   ): Promise<MemoryRecallResult> {
     if (input.question.trim() === '') throw new Error('memory recall question is empty')
-    const uniqueRefs = [...new Set(input.refs.map(ref => ref.trim()).filter(ref => ref !== ''))]
-    if (uniqueRefs.length === 0) throw new Error('memory recall refs are empty')
+    const memoryByRef = new Map<string, MemoryRecallItem>()
+    for (const item of input.memories) {
+      const ref = item.ref.trim()
+      const content = item.content.trim()
+      if (ref === '') throw new Error('memory recall ref is empty')
+      if (content === '') throw new Error(`memory recall content for ${ref} is empty`)
+      const previous = memoryByRef.get(ref)
+      if (previous !== undefined && previous.content !== content) {
+        throw new Error(`memory recall content for ${ref} is duplicated with different text`)
+      }
+      memoryByRef.set(ref, { ref, content })
+    }
+    const uniqueRefs = [...memoryByRef.keys()]
+    if (uniqueRefs.length === 0) throw new Error('memory recall is empty')
     const store = this.store(session.sessionId)
     const resolved = store.resolveMemoryRefs(uniqueRefs)
+    for (const item of resolved) {
+      const supplied = memoryByRef.get(item.ref)
+      if (supplied === undefined || item.memory.statement.trim() === supplied.content) continue
+      throw new Error(
+        `召回工具实现有问题：记忆编号 ${item.ref} 对应的数据库记忆内容与传入内容不一致。请通知用户修改工具；继续重试会持续失败。`,
+      )
+    }
     const requestedRefs = resolved.map(ref => ref.ref)
     const groups = groupedSlices(resolved)
     const segments: MemoryRecallSegment[] = []
@@ -215,7 +239,7 @@ export class MemoryRecall {
         question: input.question,
         sliceNumber,
         selectedRefs: group.map(ref => ref.ref),
-        memoryText: group.map(ref => `- ${ref.ref} ${ref.memory.statement}`).join('\n'),
+        memoryText: group.map(ref => `- ${ref.ref} ${memoryByRef.get(ref.ref)!.content}`).join('\n'),
         sourceText,
       })
       const parsed = parseMemoryExtraction(
@@ -308,10 +332,21 @@ async function castorLlmTarget(ctx: Context, castorId: SessionId): Promise<{ pro
 export function recallToolDefinition() {
   return {
     name: 'recall_memory',
-    description: '除非用户指定，否则不要调用。根据用户指定的问题，从 Pollux 压缩记忆编号附近提取与问题相关的原始详情。refs 使用 S1M2 这类编号；程序按片处理，返回保留 seq、type、role 和 source 的结构化原文。',
+    description: '除非用户指定，否则不要调用。根据用户指定的问题，用 memories 里的记忆编号和对应的记忆原文调用；传入记忆编号和将要召回的完整记忆内容。程序按片处理，返回保留 seq、type、role 和 source 的结构化原文。',
     parameters: {
       question: { type: 'string' as const, required: true as const },
-      refs: { type: 'array' as const, required: true as const, items: { type: 'string' as const } },
+      memories: {
+        type: 'array' as const,
+        required: true as const,
+        items: {
+          type: 'object' as const,
+          additionalProperties: false as const,
+          properties: {
+            ref: { type: 'string' as const, required: true as const },
+            content: { type: 'string' as const, required: true as const },
+          },
+        },
+      },
     } as const,
   }
 }
@@ -340,7 +375,7 @@ export function installPolluxRecallTool(
       },
       render: (_args, value) => [{ type: 'text' as const, text: JSON.stringify(value) }],
     },
-    async execute({ question, refs }, exec) {
+    async execute({ question, memories }, exec) {
       if (exec.agent !== agent) throw new Error(`Session ${agent.id}: recall_memory must be called by its Pollux Agent`)
       const state = store.read(agent.session)
       if (state?.role !== 'pollux' || state.castor?.childId === undefined) {
@@ -354,7 +389,7 @@ export function installPolluxRecallTool(
       }
       const result = await recall.recall(
         { sessionId: agent.id, agent },
-        { question, refs },
+        { question, memories },
         llm,
         exec.signal,
       )

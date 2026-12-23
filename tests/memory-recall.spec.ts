@@ -208,7 +208,7 @@ describe('pollux memory recall', () => {
 
     const result = await recall.recall(
       { sessionId: 'session-recall' },
-      { question: '查详情', refs: [firstRef, secondRef] },
+      { question: '查详情', memories: [{ ref: firstRef, content: '旧片记忆' }, { ref: secondRef, content: '新片记忆' }] },
       llm,
       controller.signal,
     )
@@ -294,7 +294,7 @@ describe('pollux memory recall', () => {
 
     expect(registered?.description.startsWith('除非用户指定，否则不要调用')).toBe(true)
     const result = await registered!.execute(
-      { question: '回忆旧记忆', refs: [ref] },
+      { question: '回忆旧记忆', memories: [{ ref, content: '需要召回的旧记忆' }] },
       { agent: pollux, signal: new AbortController().signal },
     )
     expect(result).toMatchObject({
@@ -308,6 +308,41 @@ describe('pollux memory recall', () => {
     expect(streamRequests).toEqual([
       expect.objectContaining({ provider: 'castor-provider', model: 'castor-model' }),
     ])
+  })
+
+  it('fails with an actionable tool error when a recalled reference content does not match', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'gemini-recall-mismatch-'))
+    roots.push(root)
+    const database = join(root, 'memory.sqlite')
+    const store = new PolluxMemoryStore('session-recall', database)
+    const snapshot = store.openAttempt({
+      attemptKey: 'attempt-mismatch', sourceStartSeq: 0, sourceThroughSeq: 1,
+      surfaceStartSeq: 0, surfaceEndSeq: 1,
+    })
+    addFact(store, snapshot, 'attempt-mismatch', 0, '数据库中的记忆')
+    const ref = store.memorySlice(1).members[0]!.ref
+    store.close()
+
+    const ctx = {
+      sessionQuery: {
+        observeSession: async () => ({
+          events: [],
+          [Symbol.dispose]: () => undefined,
+        }),
+      },
+    } as never
+    const recall = new MemoryRecall(ctx, () => database)
+    const llm: MemoryRecallLlm = {
+      provider: 'test', model: 'test',
+      stream: () => outputChunks('{}'),
+    }
+
+    await expect(recall.recall(
+      { sessionId: 'session-recall' },
+      { question: '回忆', memories: [{ ref, content: '传错的记忆内容' }] },
+      llm,
+      new AbortController().signal,
+    )).rejects.toThrow('召回工具实现有问题：记忆编号 S1M1 对应的数据库记忆内容与传入内容不一致。请通知用户修改工具；继续重试会持续失败。')
   })
 
   it('uses persisted Castor model selection when Castor is not live', async () => {
@@ -382,7 +417,7 @@ describe('pollux memory recall', () => {
 
     installPolluxRecallTool(ctx, pollux, stateStore, () => database)
     await registered!.execute(
-      { question: '回忆', refs: [ref] },
+      { question: '回忆', memories: [{ ref, content: '持久化模型记忆' }] },
       { agent: pollux, signal: new AbortController().signal },
     )
 
