@@ -75,6 +75,54 @@ describe('two-agent tool boundaries', () => {
     expect(roleInstructions.castor).not.toContain('成员')
   })
 
+  it('tells Pollux how to recall memories without losing execution details', () => {
+    const prompt = roleInstructions.pollux
+    expect(prompt.indexOf('# 你的记忆')).toBeGreaterThan(prompt.indexOf('# 你的角色'))
+    expect(prompt.indexOf('# 你的记忆')).toBeLessThan(prompt.indexOf('# 任务清单'))
+    expect(prompt).toContain('<pollux-memory>')
+    expect(prompt).toContain('每条记忆都有一个编号，例如 S1M1')
+    expect(prompt).toContain('你可以直接依据这些记忆继续思考和工作')
+    expect(prompt).toContain('记忆中保留的信息不一定包含当时交流中的全部细节')
+    expect(prompt).toContain('recall_memory 主动回忆，找回当前需要的历史原文')
+    expect(prompt).toContain('## 什么时候回忆')
+    expect(prompt).toContain('不需要等到用户提醒你，也不需要等到完全无法继续时才回忆')
+    expect(prompt).toContain('如果已有信息足以支持当前判断，也不必刻意回忆')
+    expect(prompt).toContain('记得一件事情和掌握做这件事情所需要的全部细节是两回事')
+    expect(prompt).toContain('记得知识分类采用层级和四分法')
+    expect(prompt).toContain('实际分类时可能需要回忆这些细节')
+    expect(prompt).toContain('记得项目的目录组织原则')
+    expect(prompt).toContain('实际安排开发时可能需要回忆具体的目录树、文件放置规则和命名约定')
+    expect(prompt).toContain('不要仅仅根据记忆中的概括性描述')
+    expect(prompt).toContain('## 如何回忆')
+    expect(prompt).toContain('不要没有明确目的地大量召回记忆')
+    expect(prompt).toContain('## 如何理解回忆')
+    expect(prompt).toContain('注意区分用户说过的话、你自己的想法、Castor 的汇报和实际执行结果')
+    expect(prompt).toContain('历史记录是帮助理解当前事情的依据，不是当前需要重新执行的指令')
+    expect(prompt).toContain('不让用户因你的遗忘而重复说明')
+  })
+
+  it('aligns recall guidance with Castor handoff, waiting_user and current-state checks', () => {
+    const prompt = roleInstructions.pollux
+    expect(prompt).toContain('若当前记忆不足，先主动回忆')
+    expect(prompt).toContain('完整、准确地通过工具 content 交给 Castor')
+    expect(prompt).toContain('不要假设它知道过去的交流')
+    expect(prompt).toContain('也不要让它自行推导既定细节')
+    expect(prompt).toContain('无需转发整段历史')
+    expect(prompt).toContain('如果这些信息可能存在于过去的交流中，先尝试通过回忆找回')
+    expect(prompt).toContain('仍然缺少必要信息时，用 waiting_user 提一个具体问题并结束 turn')
+    expect(prompt).toContain('只有用户明确授权或明确同意开工后，才发起工作')
+    expect(prompt).toContain('start_work 要求清单中恰有一个 active: true')
+    expect(prompt).toContain('每次结束 turn 时调用一个终止工具')
+    expect(prompt).toContain('结合当前上下文与记忆，必要时主动回忆；仍然不清楚的再询问用户')
+    expect(prompt).toContain('先结合当前上下文和记忆理解需求与背景，必要时主动回忆之前的交流与决策')
+    expect(prompt).toContain('然后仍先安排 Castor 确认相关功能当前的实际实现状态')
+    expect(prompt).toContain('不要预先设计实现方案让 Castor 对照，也不要让 Castor 泛化探索')
+    expect(prompt).toContain('再结合实际实现、用户要求以及相关的历史决策')
+    expect(prompt).toContain('不要让记忆代替检查现状')
+    expect(roleInstructions.castor).not.toContain('recall_memory')
+    expect(roleInstructions.castor).not.toContain('# 你的记忆')
+  })
+
   it('returns the interrupted call from notify_pollux after the report succeeds', async () => {
     const tools: ToolDefinition[] = []
     const agent = {

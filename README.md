@@ -39,6 +39,15 @@ DeepSeek Harness 的双 Agent 团队插件。用户只与根 Agent **Pollux** �
 - **恢复入口**：在输入框右侧提供团队停止/恢复操作。
 - **Castor 报告**：将 Castor 的最终结果和失败报告渲染为对话节点。
 
+## 召回调用日志
+
+每次 `recall_memory` 调用结束时（成功、截断、失败或取消）都会在本地追加一行 JSONL 调用日志；不记录召回原文 `text`、切片/历史原文、提示词、模型原始响应或异常堆栈。
+
+- **位置与保留**：`<DSH_HOME 或 ~/.dsh>/storages/gemini_team/recall_logs/YYYY-MM-DD.jsonl`，按本地自然日分文件，`timestamp` 为 UTC ISO 时间。目录默认 `0700`、文件 `0600`（在支持的平台）。日志是敏感本地数据，只保留在本机；每次写入时顺带清理过期文件，仅保留最近 30 个本地自然日（含当天），不删除其他文件、目录或软链接。
+- **查找**：直接查看对应日期的 `.jsonl`，或用 `jq` 筛选，例如 `jq -c 'select(.success == false)' ~/.dsh/storages/gemini_team/recall_logs/*.jsonl`；若设置了 `DSH_HOME`，把 `~/.dsh` 替换成该目录。
+- **字段**：公共字段为 `timestamp`、`sessionId`（Pollux 会话 ID）、`callId`（DSH 工具调用 ID，对应原会话的 `tool/call`、`tool/result`）、可选 `rootCallId`、`question`、`memories`（仅 `{ ref, content }`，保持传入值）、`durationMs`、`success`、`extraction`（`{ role: "castor", provider?, model?, calls }`：`role` 表示这是 Castor 的提取模型而非 Pollux，`calls` 是实际发起的提取调用次数）。成功时带 `result`（`tokenCount`、`truncated`、`stopReason`、`irrelevantRefs`、`unprocessedRefs`）；失败时带 `failure`（安全枚举 `stage` 与 `code`，如 `stage: "extract"` / `code: "extraction_failed"`、`stage: "parse"` / `code: "invalid_extraction_output"`、`stage: "cancel"` / `code: "cancelled"`），不写原始异常/堆栈。
+- **记录时点与容错**：在调用结算时写入——成功返回前或失败原样抛出前；目录创建、写入或清理失败会被静默忽略，不改变召回结果、工具错误、提示词或压缩/状态语义。
+
 ## 要求
 
 - Node.js `>= 24.9.0`
