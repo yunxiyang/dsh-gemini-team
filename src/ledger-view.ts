@@ -1,4 +1,5 @@
 import { teamRoles, type Ledger, type LedgerChannel, type TeamRole } from './state/schema.ts'
+import { openingPairOfPositiveEntry } from './state/ledger-rules.ts'
 
 const teamChannels: readonly LedgerChannel[] = ['work', 'question']
 export const ledgerRoleNames: Readonly<Record<TeamRole, string>> = { pollux: 'Pollux', castor: 'Castor' }
@@ -48,8 +49,10 @@ export function renderPersonalLedger(input: {
   }
   for (const entry of teamEntries) {
     const channel = entry.channel as 'work' | 'question'
-    const from = entry.balance > 0 ? entry.peer : entry.node
-    const to = entry.balance > 0 ? entry.node : entry.peer
+    const opening = openingPairOfPositiveEntry(entry, entry.balance > 0 ? 1 : -1)
+    if (opening === null) continue
+    const from = opening.from
+    const to = opening.to
     const label = ledgerChannelLabels[channel]
     const toward = entry.balance > 0 ? '待你回应' : '你在等待'
     lines.push(`## ${label}（${toward}）`)
@@ -129,10 +132,11 @@ export function ledgerViewOf(input: {
   for (const entry of ledger?.entries ?? []) {
     if (entry.channel === 'user' || entry.balance !== 1) continue
     const channel = entry.channel as 'work' | 'question'
-    // Balance entries record the owed side (positive = waiting/responds);
-    // interaction.from/to record who initiated the request.
-    const from = entry.channel === 'work' ? 'pollux' : entry.peer
-    const to = entry.channel === 'work' ? 'castor' : entry.node
+    // A positive entry identifies the responder; the opening direction is the
+    // canonical reverse of that pair on work/question (see ledger-rules).
+    const opening = openingPairOfPositiveEntry(entry, 1)
+    if (opening === null) continue
+    const { from, to } = opening
     const item = interactionOf(ledger!, channel, from, to)
     items.push({
       channel, from, to, fromName: ledgerRoleNames[from as TeamRole], toName: ledgerRoleNames[to as TeamRole],
@@ -148,8 +152,9 @@ export function ledgerViewOf(input: {
     const isTeam = entry.channel !== 'user'
     const channel = entry.channel as LedgerChannel
     const teamChannel = entry.channel as 'work' | 'question'
-    const from = entry.balance > 0 ? entry.peer : entry.node
-    const to = entry.balance > 0 ? entry.node : entry.peer
+    const opening = openingPairOfPositiveEntry(entry, entry.balance > 0 ? 1 : -1) ?? { from: entry.peer, to: entry.node }
+    const from = opening.from
+    const to = opening.to
     const item = isTeam ? interactionOf(ledger!, teamChannel, from, to) : undefined
     return {
       peer: entry.peer, peerName: isTeamRole(entry.peer) ? ledgerRoleNames[entry.peer] : null,

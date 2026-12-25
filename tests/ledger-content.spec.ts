@@ -360,3 +360,234 @@ describe('standalone ledger tab data and rendering', () => {
     expect(markup).toContain('个人账本文本')
   })
 })
+
+import { ledgerViewOf, renderPersonalLedger } from '../src/ledger-view.ts'
+import { ledgerIssues } from '../src/state/ledger-rules.ts'
+
+describe('real in-memory StateStore ledger lifecycle', () => {
+  function memoryFacility() {
+    const ledgers = new Map<string, unknown>()
+    const sessions = new Map<string, unknown>()
+    const unit = {
+      loadAll: async () => ({ tables: {
+        ledgers: Object.fromEntries(ledgers),
+        sessions: Object.fromEntries(sessions),
+        checkpoints: {},
+      }, global: null }),
+      close: async () => undefined,
+      putRecord: async (table: string, key: string, value: unknown) => {
+        if (table === 'ledgers') ledgers.set(key, structuredClone(value))
+        if (table === 'sessions') sessions.set(key, structuredClone(value))
+      },
+    }
+    const facility = {
+      open: async () => ({
+        global: { get: () => ({}), set: async () => undefined },
+        close: async () => undefined,
+        table: (name: string) => {
+          const map = name === 'ledgers' ? ledgers : name === 'sessions' ? sessions : new Map()
+          return {
+            get: (key: string) => map.get(key),
+            put: async (key: string, value: unknown) => { map.set(key, structuredClone(value)) },
+            entries: () => map.entries(),
+          }
+        },
+      }),
+    }
+    return { facility, ledgers, sessions }
+  }
+
+  it('builds either question direction from an initialized ledger, closes it, keeps revisions/body/corrections/view coherent, and survives reopen', async () => {
+    const f = memoryFacility()
+    const root = SessionId('real-question')
+    f.sessions.set(root, { schemaVersion: 1, revision: 1, rootSessionId: root, sessionId: root, role: 'pollux', activeTask: true, waitingUser: false, castor: { childId: 'real-castor', messageId: 'ready' }, taskList: 'title: 测试\nactive: true' })
+    f.sessions.set('real-castor', { schemaVersion: 1, revision: 1, rootSessionId: root, sessionId: 'real-castor', role: 'castor' })
+    const store = await RealStateStore.open({ storageDomain: f.facility } as never)
+    const service = new LedgerService(store)
+    // The first record initializes zero-balance reverse entries for all legal routes/channels.
+    await service.record(root, 'pollux', 'castor', 'question', { body: 'P asks C 原文', createdAt: 100 })
+    let open = service.read(root)!
+    expect(ledgerSchema.safeParse(open).success).toBe(true)
+    expect(open.interactions).toEqual([{ channel: 'question', from: 'pollux', to: 'castor', body: 'P asks C 原文', createdAt: 100, corrections: [] }])
+    expect(ledgerIssues(open)).toEqual([])
+    expect(ledgerViewOf({ sessionId: root, senderRole: 'pollux', rootSessionId: root, ledger: open, personalRole: 'pollux', roles: [] }).items[0]).toMatchObject({ channel: 'question', from: 'pollux', to: 'castor', body: 'P asks C 原文' })
+    expect(renderPersonalLedger({ role: 'castor', ledger: open })).toContain('P asks C 原文')
+    expect(renderPersonalLedger({ role: 'pollux', ledger: open })).toContain('Pollux → Castor')
+    await service.correct(root, 'question', 'pollux', 'castor', { by: 'pollux', content: '问题补充' })
+    open = service.read(root)!
+    expect(open.balanceRevision).toBe(1)
+    // Opening question is revision 1; applying a correction increments the ordinary revision once.
+    expect(open.revision).toBe(2)
+    expect(renderPersonalLedger({ role: 'pollux', ledger: open })).toContain('问题补充')
+    await service.record(root, 'castor', 'pollux', 'question')
+    const closed = service.read(root)!
+    expect(closed.interactions).toEqual([])
+    expect(closed.entries.filter(entry => entry.channel === 'question').every(entry => entry.balance === 0)).toBe(true)
+    expect(closed.balanceRevision).toBe(2)
+    // Strict persisted record can be reopened/read fresh and the opposite direction also works.
+    expect(ledgerSchema.safeParse(f.ledgers.get(root)).success).toBe(true)
+    await store.close()
+    const reopened = await RealStateStore.open({ storageDomain: f.facility } as never)
+    const reopenedService = new LedgerService(reopened)
+    await reopenedService.record(root, 'castor', 'pollux', 'question', { body: 'C asks P 原文' })
+    const reverse = reopenedService.read(root)!
+    expect(reverse.interactions).toMatchObject([{ channel: 'question', from: 'castor', to: 'pollux', body: 'C asks P 原文' }])
+    expect(reverse.entries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ node: 'castor', peer: 'pollux', channel: 'question', balance: -1 }),
+      expect.objectContaining({ node: 'pollux', peer: 'castor', channel: 'question', balance: 1 }),
+    ]))
+    await reopenedService.record(root, 'pollux', 'castor', 'question')
+    expect(reopenedService.read(root)!.interactions).toEqual([])
+    await reopened.close()
+  })
+
+  it('keeps work open/report close and rejects duplicate or illegal question directions without persistence', async () => {
+    const f = memoryFacility()
+    const root = SessionId('real-work')
+    const store = await RealStateStore.open({ storageDomain: f.facility } as never)
+    const service = new LedgerService(store)
+    await service.record(root, 'pollux', 'castor', 'work', { body: '工作正文' })
+    expect(ledgerSchema.safeParse(service.read(root)).success).toBe(true)
+    await service.correct(root, 'work', 'pollux', 'castor', { by: 'pollux', content: '纠正正文' })
+    expect(service.read(root)!.balanceRevision).toBe(1)
+    await service.record(root, 'castor', 'pollux', 'question', { body: 'second' })
+    expect(service.read(root)!.interactions).toHaveLength(2)
+    await expect(service.record(root, 'pollux', 'castor', 'question', { body: 'third' })).rejects.toThrow(/already has an open interaction/)
+    await service.record(root, 'pollux', 'castor', 'question')
+    await service.record(root, 'castor', 'pollux', 'work')
+    expect(service.read(root)!.interactions).toEqual([])
+    await expect(service.record(root, 'castor', 'pollux', 'work')).rejects.toThrow(/requires a body/)
+    await store.close()
+  })
+
+  it('rejects open negative entry without interaction and leaves legacy record untouched on a normal attempted write', async () => {
+    const base: Ledger = {
+      schemaVersion: 1, revision: 2, balanceRevision: 2, rootSessionId: 'bad',
+      entries: [
+        { node: 'pollux', peer: 'castor', channel: 'question', balance: -1 },
+        { node: 'castor', peer: 'pollux', channel: 'question', balance: 1 },
+      ], interactions: [],
+    }
+    expect(ledgerSchema.safeParse(base).success).toBe(false)
+    expect(ledgerIssues(base).some(issue => issue.message.includes('Missing open interaction for question:pollux:castor'))).toBe(true)
+    const reversed: Ledger = { ...base, entries: [{ node: 'pollux', peer: 'castor', channel: 'question', balance: 1 }, { node: 'castor', peer: 'pollux', channel: 'question', balance: -1 }] }
+    expect(ledgerSchema.safeParse(reversed).success).toBe(false)
+    expect(ledgerIssues(reversed).some(issue => issue.message.includes('Missing open interaction for question:castor:pollux'))).toBe(true)
+    const f = memoryFacility()
+    const root = SessionId('bad')
+    f.ledgers.set(root, base)
+    // Simulate a faithful domain read handoff: schema validation must reject the malformed new record.
+    const store = { readLedger: () => { throw new Error('not used') }, withTeamLock: async (_id: unknown, run: (tx: any) => Promise<unknown>) => run({ readLedger: () => base, updateLedger: async () => { throw new Error('write should not happen') } }) } as never
+    await expect(new LedgerService(store).record(root, 'pollux', 'castor', 'question', { body: 'x' })).rejects.toThrow(/already has an open interaction/)
+  })
+})
+
+
+describe('true StateStore tool delivery and bookkeeping edges', () => {
+  function memoryFacility() {
+    const ledgers = new Map<string, unknown>()
+    const sessions = new Map<string, unknown>()
+    const unit = {
+      loadAll: async () => ({ tables: { ledgers: Object.fromEntries(ledgers), sessions: Object.fromEntries(sessions), checkpoints: {} }, global: null }),
+      close: async () => undefined,
+      putRecord: async (table: string, key: string, value: unknown) => {
+        if (table === 'ledgers') ledgers.set(key, structuredClone(value))
+        if (table === 'sessions') sessions.set(key, structuredClone(value))
+      },
+    }
+    const facility = {
+      open: async () => ({
+        global: { get: () => ({}), set: async () => undefined },
+        close: async () => undefined,
+        table: (name: string) => {
+          const map = name === 'ledgers' ? ledgers : name === 'sessions' ? sessions : new Map()
+          return { get: (key: string) => map.get(key), put: async (key: string, value: unknown) => { map.set(key, structuredClone(value)) }, entries: () => map.entries() }
+        },
+      }),
+    }
+    return { facility, ledgers, sessions }
+  }
+  async function toolFixture(role: 'pollux' | 'castor') {
+    const f = memoryFacility()
+    const root = SessionId('tool-root')
+    const rootState = {
+      schemaVersion: 1 as const, revision: 1, rootSessionId: root, sessionId: root, role: 'pollux' as const,
+      activeTask: true, waitingUser: false, castor: { childId: 'castor-child', messageId: 'ready' }, taskList: 'title: t\nactive: true',
+    }
+    const castorState = { schemaVersion: 1 as const, revision: 1, rootSessionId: root, sessionId: 'castor-child', role: 'castor' as const }
+    f.sessions.set(root, rootState)
+    f.sessions.set('castor-child', castorState)
+    const store = await RealStateStore.open({ storageDomain: f.facility } as never)
+    const ledger = new LedgerService(store)
+    const sent: string[] = []
+    const polluxAgent: { id: SessionId; session: { id: SessionId }; status: string } = { id: root, session: { id: root }, status: 'idle' }
+    const castorId = SessionId('castor-child')
+    const castorAgent: { id: SessionId; session: { id: SessionId }; status: string } = { id: castorId, session: { id: castorId }, status: 'idle' }
+    let sendMessage = async (_agent: unknown, _target: SessionId, content: { text: string }[]) => {
+      sent.push(content.map(item => item.text).join('')); return 'message-1'
+    }
+    const ctx = {
+      on: () => () => undefined,
+      agents: { get: (id: SessionId) => id === root ? polluxAgent : id === castorId ? castorAgent : undefined },
+      subagents: { sendMessage: (...args: Parameters<typeof sendMessage>) => sendMessage(...args) },
+    }
+    const state = () => store.read(root)!
+    const ledgerState = () => ledger.read(root)!
+    const teams = { contextOf: async () => ({ role, rootId: root, root: state() }) }
+    const interactions = new Interactions(ctx as never, store, teams as never, ledger, async () => undefined)
+    return {
+      f, root, store, ledger, interactions, sent,
+      castorAgent, polluxAgent, teams,
+      state, ledgerState, ctx,
+      setSend: (fn: typeof sendMessage) => { sendMessage = fn },
+      polluxExec: { agent: polluxAgent as never, signal: new AbortController().signal } as never,
+      castorExec: { agent: castorAgent as never, signal: new AbortController().signal } as never,
+    }
+  }
+
+  it('real tool path asks and replies in both question directions when bookkeeping succeeds', async () => {
+    const f = await toolFixture('pollux')
+    await f.interactions.handoff(f.polluxExec, { kind: 'ask', content: 'Pollux asks Castor' })
+    expect(f.ledgerState().interactions).toMatchObject([{ channel: 'question', from: 'pollux', to: 'castor', body: 'Pollux asks Castor' }])
+    expect(f.ledger.balance(f.root, 'pollux', 'castor', 'question')).toBe(-1)
+    expect(f.ledger.balance(f.root, 'castor', 'pollux', 'question')).toBe(1)
+    const castor = new Interactions(f.ctx as never, f.store,
+      { contextOf: async () => ({ role: 'castor' as const, rootId: f.root, root: f.state() }) } as never, f.ledger, async () => undefined)
+    await castor.handoff(f.castorExec, { kind: 'reply', content: 'Castor answers' })
+    expect(f.ledgerState().interactions).toEqual([])
+    expect(f.sent).toEqual(['Team ask\n\nPollux asks Castor', 'Team reply\n\nCastor answers'])
+    await castor.handoff(f.castorExec, { kind: 'ask', content: 'Castor asks Pollux' })
+    expect(f.ledgerState().interactions).toMatchObject([{ channel: 'question', from: 'castor', to: 'pollux', body: 'Castor asks Pollux' }])
+    await f.interactions.handoff(f.polluxExec, { kind: 'reply', content: 'Pollux answers' })
+    expect(f.ledgerState().interactions).toEqual([])
+    await f.store.close()
+  })
+
+  it('preflight rejects an occupied channel before send; send failure leaves ledger intact, and post-send record failure is explicit', async () => {
+    const f = await toolFixture('pollux')
+    await f.ledger.record(f.root, 'pollux', 'castor', 'question', { body: 'existing' })
+    const countBefore = f.ledger.read(f.root)!.revision
+    let sends = 0
+    f.setSend(async () => { sends++; return 'm' })
+    await expect(f.interactions.handoff(f.polluxExec, { kind: 'ask', content: 'another' })).rejects.toThrow(/already has an open interaction/)
+    expect(sends).toBe(0)
+    expect(f.ledger.read(f.root)!.revision).toBe(countBefore)
+    await f.store.close()
+    const f2 = await toolFixture('pollux')
+    f2.setSend(async () => { throw new Error('transport down') })
+    await expect(f2.interactions.handoff(f2.polluxExec, { kind: 'ask', content: 'not delivered' })).rejects.toThrow('transport down')
+    expect(f2.ledger.read(f2.root)).toBeNull()
+    // Simulate bookkeeping failure AFTER a successful send by making the ledger reject post-send.
+    f2.setSend(async (_a, _t, content) => { f2.sent.push(content.map(x => x.text).join('')); return 'm' })
+    const originalRecord = f2.ledger.record.bind(f2.ledger)
+    f2.ledger.record = (async (...args: Parameters<typeof originalRecord>) => {
+      throw new Error('injected ledger write failure')
+    }) as typeof f.ledger.record
+    await expect(f2.interactions.handoff(f2.polluxExec, { kind: 'ask', content: 'sent but unrecorded' }))
+      .rejects.toThrow(/消息已投递，但账本记录失败（ask）/)
+    expect(f2.sent).toEqual(['Team ask\n\nsent but unrecorded'])
+    expect(f2.ledger.read(f2.root)).toBeNull()
+    f2.ledger.record = originalRecord
+    await f.store.close()
+  })
+})

@@ -112,14 +112,22 @@ export class Interactions {
     }
     this.assertActive(team)
     const channel = this.handoffChannel(team.rootId, 'castor', 'pollux', 'castor', input.kind)
-    await this.sendText(exec.agent, SessionId(team.rootId), `Team ${input.kind}\n\n${input.content}`, exec.signal)
-    await this.ledger.record(
-      team.rootId,
-      'castor',
-      'pollux',
-      channel,
+    await this.ledger.preflight(
+      team.rootId, 'castor', 'pollux', channel,
       input.kind === 'ask' ? { body: input.content } : undefined,
     )
+    await this.sendText(exec.agent, SessionId(team.rootId), `Team ${input.kind}\n\n${input.content}`, exec.signal)
+    try {
+      await this.ledger.record(
+        team.rootId,
+        'castor',
+        'pollux',
+        channel,
+        input.kind === 'ask' ? { body: input.content } : undefined,
+      )
+    } catch (error: unknown) {
+      throw this.deliveryBookkeepingError(input.kind, error)
+    }
     return { accepted: true as const }
   }
 
@@ -159,29 +167,44 @@ export class Interactions {
       throw new TeamError('当前没有开放的 work，无法向 Castor 发送要求或纠正。', 'GEMINI_LEDGER_NO_DEBT')
     }
     exec.signal.throwIfAborted()
+    await (this.ledger.preflightCorrect?.(team.rootId, 'work', 'pollux', 'castor', { by: 'pollux', content }) ?? Promise.resolve())
     await this.ctx.subagents.sendMessage(
       exec.agent!,
       SessionId(castor.childId),
       [{ type: 'text', text: `Pollux instruction\n\n${content}` }],
       { signal: exec.signal },
     )
-    await this.ledger.correct(team.rootId, 'work', 'pollux', 'castor', { by: 'pollux', content })
+    try {
+      await this.ledger.correct(team.rootId, 'work', 'pollux', 'castor', { by: 'pollux', content })
+    } catch (error: unknown) {
+      throw this.deliveryBookkeepingError('correct', error)
+    }
   }
 
   async reportPolluxResult(exec: ToolRunContext, input: { content: string }): Promise<void> {
     const team = await this.castorTeam(exec)
     this.assertActive(team)
     this.assertOpenPolluxWork(team)
+    await this.ledger.preflight(team.rootId, 'castor', 'pollux', 'work')
     await this.sendText(exec.agent!, SessionId(team.rootId), `Castor report-close (result)\n\n${input.content}`, exec.signal)
-    await this.ledger.record(team.rootId, 'castor', 'pollux', 'work')
+    try {
+      await this.ledger.record(team.rootId, 'castor', 'pollux', 'work')
+    } catch (error: unknown) {
+      throw this.deliveryBookkeepingError('report', error)
+    }
   }
 
   async reportPolluxFailure(exec: ToolRunContext, input: { content: string }): Promise<void> {
     const team = await this.castorTeam(exec)
     this.assertActive(team)
     this.assertOpenPolluxWork(team)
+    await this.ledger.preflight(team.rootId, 'castor', 'pollux', 'work')
     await this.sendText(exec.agent!, SessionId(team.rootId), `Castor report-close (failure)\n\n${input.content}`, exec.signal)
-    await this.ledger.record(team.rootId, 'castor', 'pollux', 'work')
+    try {
+      await this.ledger.record(team.rootId, 'castor', 'pollux', 'work')
+    } catch (error: unknown) {
+      throw this.deliveryBookkeepingError('report', error)
+    }
   }
 
   async polluxTool(
@@ -501,14 +524,19 @@ export class Interactions {
       this.assertActive(team)
     }
     const channel = this.handoffChannel(team.rootId, 'pollux', 'castor', 'pollux', kind)
+    await this.ledger.preflight(team.rootId, 'pollux', 'castor', channel, kind === 'reply' ? undefined : { body: content })
     await this.sendText(agent, target, `Team ${kind}\n\n${content}`, signal)
-    await this.ledger.record(
-      team.rootId,
-      'pollux',
-      'castor',
-      channel,
-      kind === 'reply' ? undefined : { body: content },
-    )
+    try {
+      await this.ledger.record(
+        team.rootId,
+        'pollux',
+        'castor',
+        channel,
+        kind === 'reply' ? undefined : { body: content },
+      )
+    } catch (error: unknown) {
+      throw this.deliveryBookkeepingError(kind, error)
+    }
     if (kind === 'work') await this.setActiveTask(team.rootId, true)
   }
 
@@ -546,6 +574,15 @@ export class Interactions {
     await this.setActiveTask(team.rootId, false)
     await this.stopTeam(team.rootId)
     await this.ledger.settleTeam(team.rootId)
+  }
+
+  /** Delivery already happened when the post-send bookkeeping fails; state stays explicitly uncertain. */
+  private deliveryBookkeepingError(kind: Handoff | 'report' | 'correct', cause: unknown): TeamError {
+    const detail = cause instanceof Error ? cause.message : String(cause)
+    return new TeamError(
+      `消息已投递，但账本记录失败（${kind}）：${detail}。投递与账本现在可能不一致；不要自动重试发送，请先核对账本和对话后再按显式恢复流程处理。`,
+      'GEMINI_DELIVERY_UNACCOUNTED',
+    )
   }
 
   private async sendText(agent: Agent, target: SessionIdType, text: string, signal: AbortSignal): Promise<void> {
