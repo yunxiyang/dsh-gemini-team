@@ -86,7 +86,7 @@ export function installTeamTools(
       }),
       defineTool({
         name: 'correct_castor',
-        description: '在当前开放 work 内向 Castor 追加要求或纠正执行方向。内容会直接插入 Castor 的下一步，不结清当前 work，也不结束 Pollux 当前 turn；发送后用 wait_team 结束本轮。',
+        description: '在存在正文的当前开放 work 内向 Castor 追加要求或纠正执行方向；旧格式无正文的开放 work 需先走既有显式恢复流程。内容会直接插入 Castor 的下一步，并作为纠正记录显示在 personalLedger；不结清 work，也不改变余额进展版本或重置 Supervisor 提醒。调用后用 wait_team 结束本轮。',
         parameters: {
           content: {
             ...text,
@@ -132,7 +132,7 @@ export function installTeamTools(
       }),
       defineTool({
         name: 'ask_castor',
-        description: '向 Castor 提出需要它回答的问题并结束当前 turn。',
+        description: '向 Castor 提出需要它回答的问题并结束当前 turn。提问正文会记入当前已打开的 question；Castor 通过配对的 team_handoff(reply) 回答成功后关闭该 question 并清理其正文。',
         parameters: { content: { ...text, required: true }, display: text },
         output: { schema: terminalOutput, render: terminalRender },
         execute: ({ content, display }, exec) =>
@@ -140,7 +140,7 @@ export function installTeamTools(
       }),
       defineTool({
         name: 'reply_castor',
-        description: '回答 Castor 当前等待的问题并结束当前 turn。',
+        description: '回答 Castor 当前等待的问题并结束当前 turn。回答正文会记入当前已打开的 question，成功后关闭该 question 并清理其正文。',
         parameters: { content: { ...text, required: true }, display: text },
         output: { schema: terminalOutput, render: terminalRender },
         execute: ({ content, display }, exec) =>
@@ -168,7 +168,7 @@ export function installTeamTools(
     tools.push(
       defineTool({
         name: 'team_handoff',
-        description: '向 Pollux 提问或回答它的问题。content 是跨 Agent 交付的唯一载体。',
+        description: '向 Pollux 提问或回答它的问题。content 是跨 Agent 交付的唯一载体。ask 的提问正文会记入当前已打开的 question；reply 的回答正文会记入该 question，成功后关闭该 question 并清理其正文。',
         parameters: {
           kind: { ...text, enum: castorHandoffKinds, required: true },
           content: { ...text, required: true },
@@ -207,7 +207,7 @@ export function installTeamTools(
       }),
       defineTool({
         name: 'report_pollux_result',
-        description: '向 Pollux 提交最终结果并结清当前 work。每次 work 调用一次。',
+        description: '向 Pollux 提交最终结果并结清当前 work，清理对应的 work 正文和纠正记录。每次 work 调用一次。',
         parameters: { content: { ...text, required: true } },
         output: { schema: accepted, render: (_args, value) => json(value) },
         async execute(args, exec) {
@@ -217,7 +217,7 @@ export function installTeamTools(
       }),
       defineTool({
         name: 'report_pollux_failure',
-        description: '向 Pollux 提交无法继续的最终结论并结清当前 work。每次 work 调用一次。',
+        description: '向 Pollux 提交无法继续的最终结论并结清当前 work，清理对应的 work 正文和纠正记录。每次 work 调用一次。',
         parameters: { content: { ...text, required: true } },
         output: { schema: accepted, render: (_args, value) => json(value) },
         async execute(args, exec) {
@@ -276,7 +276,7 @@ export function installTeamTools(
 
   tools.push(defineTool({
     name: 'team_status',
-    description: '读取当前角色和团队账本。work 是 Pollux 与 Castor 的工作交接，question 是提问与答复，user 是用户与 Pollux 的对话。',
+    description: '读取当前角色、团队状态及账本。返回 role、activeTask、waitingUser、total、entries 和 personalLedger。personalLedger 以当前角色为中心，说明团队账目中谁在等谁、余额方向、work/question 的开放原文、创建时间、纠正记录和对应结清工具；user 只显示余额、不保存正文且不计入团队净额。',
     parameters: {},
     output: { schema: { type: 'object', additionalProperties: true, properties: {} }, render: (_args, value) => json(value) },
     execute: (_args, exec) => interactions.status(exec),

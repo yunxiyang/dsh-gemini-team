@@ -39,6 +39,8 @@ export interface AgentNetworkLiveState {
     channel: string
     balance: number
   }[]
+  personalLedger?: string | null | undefined
+  ledger?: AgentNetworkLedger | null | undefined
   agents: Record<string, {
     sessionId: string
     role: string
@@ -48,6 +50,42 @@ export interface AgentNetworkLiveState {
     castor: string
     selection: string
   } | null | undefined
+}
+
+export interface AgentNetworkLedgerItem {
+  channel: string
+  from: string
+  to: string
+  fromName?: string
+  toName?: string
+  balance?: number
+  body?: string | null | undefined
+  createdAt?: number | null
+  corrections?: { at: number; by: string; content: string }[]
+  guidance?: string
+}
+export interface AgentNetworkLedgerEntry {
+  peer: string
+  peerName?: string | null
+  channel: string
+  balance: number
+  from?: string
+  to?: string
+  body?: string | null | undefined
+  createdAt?: number | null
+  corrections?: { at: number; by: string; content: string }[]
+  guidance?: string
+}
+export interface AgentNetworkLedger {
+  initialized?: boolean
+  items?: AgentNetworkLedgerItem[]
+  personal?: {
+    role?: string
+    teamNet?: number
+    userBalance?: number
+    entries?: AgentNetworkLedgerEntry[]
+  } | null
+  text?: string
 }
 
 export interface AgentNetworkEdge {

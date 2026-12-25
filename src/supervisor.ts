@@ -8,6 +8,7 @@ import type { PolluxSnapshot, TeamService } from './team.ts'
 import type { LedgerChannel, LedgerEntry, LedgerNode } from './state/schema.ts'
 import type { StateStore } from './state/store.ts'
 import { polluxWakeAllowed } from './waiting-user.ts'
+import { renderPersonalLedger } from './ledger-view.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -24,7 +25,7 @@ type WakeRole = Exclude<LedgerNode, 'user'>
 const wakeRoles: readonly WakeRole[] = ['pollux', 'castor']
 const wakeChannels: readonly LedgerChannel[] = ['work', 'question']
 const noticeOrigin = '这是插件注入的提醒，不是用户的输入。'
-const maxConsecutiveReminders = 20
+const maxConsecutiveReminders = 3
 
 interface ReminderState {
   revision: number
@@ -208,12 +209,17 @@ export class Supervisor {
     if (state?.role !== 'pollux' || state.activeTask !== true || state.castor?.messageId === undefined) return
     if (this.ctx.workspaceRegistry.archivedSessionIds.includes(rootId)) return
     this.ledger.assertValid(rootId)
-    const revision = this.ledger.read(rootId)?.revision ?? 0
+    const revision = this.ledger.read(rootId)?.balanceRevision ?? 0
     const current = this.credits(rootId, role)
     if (current.length === 0) return
     const reminder = this.reminders.get(rootId)
-    if (reminder?.revision === revision && reminder.exhausted.has(role)) return
-    const text = this.notice(current)
+    const exhaustedBeforeWake = reminder?.revision === revision && reminder.exhausted.has(role)
+    if (exhaustedBeforeWake) {
+      if (role === 'castor' && agent?.status === 'running') return
+      await this.stopReminderExhaustedTeam(rootId, role)
+      return
+    }
+    const text = this.notice(rootId, role, current, (this.reminders.get(rootId)?.counts.get(role) ?? 0) + 1)
     if (role === 'pollux') {
       if (!polluxWakeAllowed(state)) return
       if (root.status !== 'idle') return
@@ -227,11 +233,8 @@ export class Supervisor {
           rootSessionId: rootId,
         },
       }))
-      const exhausted = this.recordReminder(rootId, role, revision)
+      this.recordReminder(rootId, role, revision)
       this.ctx.logger.info(`gemini-team supervisor woke Pollux ${root.id} for team ${rootId}`)
-      if (exhausted && (this.ledger.read(rootId)?.revision ?? 0) === revision) {
-        await this.stopReminderExhaustedTeam(rootId, role)
-      }
       return
     }
     if (state.castor === undefined) return
@@ -247,11 +250,8 @@ export class Supervisor {
       await this.stopRuntimeFailedTeam(rootId, role, sessionId, error)
       return
     }
-    const exhausted = this.recordReminder(rootId, role, revision)
+    this.recordReminder(rootId, role, revision)
     this.ctx.logger.info(`gemini-team supervisor restored and woke Castor ${sessionId} for team ${rootId}: ${messageId}`)
-    if (exhausted && (this.ledger.read(rootId)?.revision ?? 0) === revision) {
-      await this.stopReminderExhaustedTeam(rootId, role)
-    }
   }
 
   private async stopCorruptTeam(rootId: SessionId, error: LedgerError): Promise<void> {
@@ -291,7 +291,7 @@ export class Supervisor {
     this.ctx.logger.error(`gemini-team reminder limit reached for ${role} in ${rootId}`)
     await this.terminateTeam(rootId, [
       noticeOrigin,
-      `${role} 的连续提醒已经达到 ${maxConsecutiveReminders} 次，团队账本没有变化，本次工作已经停止。`,
+      `${role} 的连续提醒已经达到 ${maxConsecutiveReminders} 次，团队账本余额仍没有变化，本次工作已经停止。`,
       '团队交互已经结清，本次不会自动重试。',
       '',
       '请向用户说明当前进度并询问下一步。',
@@ -358,14 +358,14 @@ export class Supervisor {
   }
 
   private observeLedger(rootId: SessionId): void {
-    const revision = this.ledger.read(rootId)?.revision ?? 0
+    const revision = this.ledger.read(rootId)?.balanceRevision ?? 0
     const current = this.reminders.get(rootId)
     if (current?.revision === revision) return
     this.reminders.delete(rootId)
   }
 
   private recordReminder(rootId: SessionId, role: WakeRole, revision: number): boolean {
-    if ((this.ledger.read(rootId)?.revision ?? 0) !== revision) return false
+    if ((this.ledger.read(rootId)?.balanceRevision ?? 0) !== revision) return false
     let state = this.reminders.get(rootId)
     if (state?.revision !== revision) {
       state = { revision, counts: new Map(), exhausted: new Set() }
@@ -377,25 +377,32 @@ export class Supervisor {
     state.exhausted.add(role)
     this.ctx.logger.error(
       `gemini-team reminder limit reached for ${role} in ${rootId}: `
-      + `${count} consecutive reminders without a ledger revision change`,
+      + `${count} consecutive reminders without a ledger balance revision change`,
     )
     return true
   }
 
-  private notice(credits: readonly LedgerEntry[]): string {
+  private notice(rootId: SessionId, role: WakeRole, credits: readonly LedgerEntry[], attempt: number): string {
+    const tone = attempt <= 1
+      ? '第 1/3 次提醒：进入当前余额版本后再次核对下方个人账本中的开放交互，检查是否遗漏了应执行的工具、是否尚未完成应答；按账本与工具结果继续处理。'
+      : attempt === 2
+        ? '第 2/3 次提醒：在同一余额版本内，前一次提醒后团队账目的相关余额没有进展，可能是遗漏了操作、用错了工具，或调用被拒绝。请检查最近工具结果，不要重复无效动作，按个人账本选择正确的结清工具。'
+        : '第 3/3 次提醒（最后一次）：在同一余额版本内，前两次提醒后团队账目的相关余额没有进展。请停下来仔细思考，不要急于做决定；重新梳理谁在等谁、问题与任务的依赖关系、以及你的工具调用是否真正成功。若之后该角色仍符合实际可唤醒条件且仍有待办，下一次有效巡检将停止整个团队。'
+    const ledger = this.ledger.read(rootId)
+    const text = renderPersonalLedger({ role, ledger })
     return [
       'Supervisor 提醒',
       '',
       noticeOrigin,
       '',
-      '你当前已停止运行，但账本中仍有属于你的欠账：',
+      tone,
       '',
       ...credits.map(entry => `- peer=${entry.peer} channel=${entry.channel} balance=+${entry.balance}`),
       '',
-      '通过对应的团队交互完成回应后，欠账才会关闭。',
-      '只输出普通 assistant 文本不会产生团队交互。',
+      text,
     ].join('\n')
   }
+
 
   private hasTeamCredits(rootId: SessionId): boolean {
     return this.ledger.entries(rootId).some(entry => entry.balance > 0 && wakeChannels.includes(entry.channel))

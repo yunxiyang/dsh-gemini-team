@@ -68,6 +68,7 @@ function fixture(input: {
   }
   const ledger = {
     balance: vi.fn(() => input.openWork === false ? 0 : -1),
+    correct: vi.fn(async () => undefined),
   }
   const store = {
     read: vi.fn(() => ({ role: input.role })),

@@ -20,6 +20,7 @@ import {
   type TerminalAvailability,
 } from './pollux-terminal.ts'
 import type { LedgerChannel, LedgerNode } from './state/schema.ts'
+import { renderPersonalLedger, ledgerViewOf } from './ledger-view.ts'
 import type { LedgerService } from './state/ledger.ts'
 import type { StateStore } from './state/store.ts'
 import type { TeamService } from './team.ts'
@@ -112,7 +113,13 @@ export class Interactions {
     this.assertActive(team)
     const channel = this.handoffChannel(team.rootId, 'castor', 'pollux', 'castor', input.kind)
     await this.sendText(exec.agent, SessionId(team.rootId), `Team ${input.kind}\n\n${input.content}`, exec.signal)
-    await this.ledger.record(team.rootId, 'castor', 'pollux', channel)
+    await this.ledger.record(
+      team.rootId,
+      'castor',
+      'pollux',
+      channel,
+      input.kind === 'ask' ? { body: input.content } : undefined,
+    )
     return { accepted: true as const }
   }
 
@@ -143,8 +150,8 @@ export class Interactions {
 
   async correctCastor(exec: ToolRunContext, input: { content: string }): Promise<void> {
     const team = await this.polluxTeam(exec)
-    const content = input.content.trim()
-    if (content === '') throw new TeamError('correct_castor 需要非空的 content。', 'GEMINI_BAD_CALL')
+    const content = input.content
+    if (content.trim() === '') throw new TeamError('correct_castor 需要非空的 content。', 'GEMINI_BAD_CALL')
     const castor = team.root.castor
     if (castor === undefined) throw new TeamError('Castor 尚未就绪。', 'GEMINI_STATE_MISSING')
     this.assertActive(team)
@@ -158,6 +165,7 @@ export class Interactions {
       [{ type: 'text', text: `Pollux instruction\n\n${content}` }],
       { signal: exec.signal },
     )
+    await this.ledger.correct(team.rootId, 'work', 'pollux', 'castor', { by: 'pollux', content })
   }
 
   async reportPolluxResult(exec: ToolRunContext, input: { content: string }): Promise<void> {
@@ -219,12 +227,14 @@ export class Interactions {
     if (!exec.agent) throw new TeamError('Tool call has no Agent', 'GEMINI_BAD_CALL')
     const team = await this.teams.contextOf(exec.agent)
     this.ledger.assertValid(team.rootId)
+    const ledger = this.ledger.read(team.rootId)
     return {
       role: team.role,
       activeTask: team.root.activeTask === true,
       waitingUser: team.root.waitingUser === true,
       total: this.ledger.total(team.rootId),
       entries: this.ledger.entries(team.rootId),
+      personalLedger: renderPersonalLedger({ role: team.role, ledger }),
     }
   }
 
@@ -492,7 +502,13 @@ export class Interactions {
     }
     const channel = this.handoffChannel(team.rootId, 'pollux', 'castor', 'pollux', kind)
     await this.sendText(agent, target, `Team ${kind}\n\n${content}`, signal)
-    await this.ledger.record(team.rootId, 'pollux', 'castor', channel)
+    await this.ledger.record(
+      team.rootId,
+      'pollux',
+      'castor',
+      channel,
+      kind === 'reply' ? undefined : { body: content },
+    )
     if (kind === 'work') await this.setActiveTask(team.rootId, true)
   }
 

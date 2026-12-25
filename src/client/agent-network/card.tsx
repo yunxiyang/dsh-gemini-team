@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { IconWorkspaceTreeOutlineRegular, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { AgentNetworkForest, AgentNetworkLiveState, AgentNetworkNode } from './model.ts'
+import { IconWorkspaceTreeOutlineRegular, MarkdownText, StateDot, type MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { AgentNetworkForest, AgentNetworkLiveState, AgentNetworkLedger, AgentNetworkLedgerEntry, AgentNetworkLedgerItem, AgentNetworkNode } from './model.ts'
 import { agentNetworkFromSnapshot, applyAgentNetworkState, compactDuration, compactNumber, initialsOf } from './model.ts'
 import { useAgentNetworkLiveState } from './live-state.ts'
 import { CastorModelPicker } from './castor-model.tsx'
@@ -89,6 +89,8 @@ export interface AgentNetworkCardProps {
   framed?: boolean
   showLegend?: boolean
   emptyText?: string
+  ledger?: AgentNetworkLedger | null | undefined
+  personalLedger?: string | null | undefined
 }
 
 export interface AgentNetworkPanelProps {
@@ -168,6 +170,8 @@ export function AgentNetworkPanel({ ctx, sessionId, compact = false }: AgentNetw
       sessionId={sessionId}
       compact={compact}
       framed={false}
+      ledger={live?.ledger ?? null}
+      personalLedger={live?.personalLedger ?? null}
       onOpen={(id) => openSession(ctx, id)}
     />
   )
@@ -285,6 +289,177 @@ function layoutForest(forest: AgentNetworkForest, width: number, compact: boolea
   }
 }
 
+function ledgerTime(value: number | null | undefined): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return ''
+  return new Date(value).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+}
+
+function LedgerTextBody({ body, labels }: { body: string | null | undefined; labels: MarkdownLabels }): ReactNode {
+  return body === undefined || body === null
+    ? <div className="gemini-ledger-body gemini-ledger-missing">旧账本未保存正文，不猜测、不自动迁移。</div>
+    : <div className="gemini-ledger-body"><MarkdownText text={body} labels={labels} omitHtml textInteractionSource /></div>
+}
+
+function LedgerCorrectionList({ corrections, labels }: {
+  corrections: AgentNetworkLedgerItem['corrections']
+  labels: MarkdownLabels
+}): ReactNode {
+  if (!corrections || corrections.length === 0) return null
+  return (
+    <div className="gemini-ledger-corrections">
+      <div className="gemini-ledger-corrections-title">纠正记录（{corrections.length}）</div>
+      {corrections.map((correction, index) => (
+        <div className="gemini-ledger-correction" key={`${correction.at}:${index}`}>
+          <div className="gemini-ledger-correction-meta">{ledgerTime(correction.at)} · {correction.by}</div>
+          <MarkdownText text={correction.content} labels={labels} omitHtml textInteractionSource />
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function LedgerDetailPanel({
+  ledger,
+  fallbackText,
+  role,
+}: {
+  ledger: AgentNetworkLedger
+  fallbackText: string | null | undefined
+  role: string | null
+}): ReactNode {
+  const labels = useMemo<MarkdownLabels>(() => ({
+    code: {
+      copyLabel: '复制',
+      copiedLabel: '已复制',
+      toolbarLabels: { codeLabel: '代码', wrapLabel: '自动换行', unwrapLabel: '取消自动换行' },
+    },
+    footnotes: '脚注',
+  }), [])
+  const allItems = ledger.items ?? []
+  const personal = ledger.personal
+  const personalEntries: readonly AgentNetworkLedgerEntry[] = personal?.entries ?? []
+  const teamEntries = personalEntries.filter(entry => entry.channel !== 'user')
+  const visiblePersonalEntries = role === null ? [] : personalEntries
+  return (
+    <section className="gemini-ledger-panel" aria-label="账本详情">
+      <div className="gemini-ledger-heading">
+        <h3>账本</h3>
+        <span>{personal
+          ? `${personal.role ?? role ?? ''} · 团队净额 ${personal.teamNet ?? 0} · 用户余额 ${personal.userBalance ?? 0}`
+          : '全队未结清交互'}</span>
+      </div>
+      {ledger.initialized === false ? <div className="gemini-ledger-empty">账本尚未初始化。</div> : null}
+      {role !== null && personal !== null ? (
+        <div className="gemini-ledger-personal">
+          {visiblePersonalEntries.length === 0 ? <div className="gemini-ledger-empty">当前角色没有未结清交互。</div> : null}
+          {visiblePersonalEntries.map((entry, index) => (
+            <article className="gemini-ledger-card" key={`${entry.peer}:${entry.channel}:${index}`}>
+              <header className="gemini-ledger-card-head">
+                <strong>{entry.channel === 'work' ? '工作' : entry.channel === 'question' ? '问答' : '用户'}</strong>
+                <span>{entry.peerName ?? entry.peer} · 余额 {entry.balance > 0 ? `+${entry.balance}` : entry.balance}</span>
+              </header>
+              {entry.channel !== 'user' ? (
+                <>
+                  <div className="gemini-ledger-meta">
+                    {entry.balance > 0 ? '待你回应' : '你在等待'}
+                    {entry.createdAt ? ` · ${ledgerTime(entry.createdAt)}` : ''}
+                  </div>
+                  <LedgerTextBody body={entry.body} labels={labels} />
+                  <LedgerCorrectionList corrections={entry.corrections} labels={labels} />
+                  {entry.guidance ? <div className="gemini-ledger-guidance">{entry.guidance}</div> : null}
+                </>
+              ) : (
+                <div className="gemini-ledger-guidance">用户通道不保存正文，不计入团队净额。</div>
+              )}
+            </article>
+          ))}
+        </div>
+      ) : null}
+      {ledger.text ? <details className="gemini-ledger-text"><summary>查看个人账本文本</summary><pre>{ledger.text}</pre></details>
+        : fallbackText ? <details className="gemini-ledger-text"><summary>查看个人账本文本</summary><pre>{fallbackText}</pre></details> : null}
+      <div className="gemini-ledger-all">
+        <div className="gemini-ledger-all-title">全队未结清（{allItems.length}）</div>
+        {allItems.length === 0 ? <div className="gemini-ledger-empty">全队当前没有未结清交互。</div> : null}
+        {allItems.map((item, index) => (
+          <article className="gemini-ledger-card" key={`${item.channel}:${item.from}:${item.to}:${index}`}>
+            <header className="gemini-ledger-card-head">
+              <strong>{item.channel === 'work' ? '工作' : '问答'}</strong>
+              <span>{item.fromName ?? item.from} → {item.toName ?? item.to}</span>
+            </header>
+            <div className="gemini-ledger-meta">
+              {item.createdAt ? ledgerTime(item.createdAt) : ''}
+              {item.balance !== undefined ? ` · 余额 ${item.balance > 0 ? `+${item.balance}` : item.balance}` : ''}
+            </div>
+            <LedgerTextBody body={item.body} labels={labels} />
+            <LedgerCorrectionList corrections={item.corrections} labels={labels} />
+            {item.guidance ? <div className="gemini-ledger-guidance">{item.guidance}</div> : null}
+          </article>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+function LedgerSection({ forest, ledger, fallbackText }: {
+  forest: AgentNetworkForest
+  ledger: AgentNetworkLedger | null | undefined
+  fallbackText: string | null | undefined
+}): ReactNode {
+  const [selectedRole, setSelectedRole] = useState<string | null>(null)
+  const currentRoles = useMemo(() => forest.nodes
+    .map(node => ({ id: node.id, role: node.label === 'pollux' || node.label === 'castor' ? node.label : null }))
+    .filter((item): item is { id: string; role: string } => item.role !== null), [forest.nodes])
+  if (ledger === null || ledger === undefined) return null
+  const currentRole = currentRoles.find(item => item.role === selectedRole)?.role ?? currentRoles[0]?.role ?? null
+  const roleLedger: AgentNetworkLedger = currentRole !== null && ledger.personal !== null && ledger.personal !== undefined
+    && ledger.personal.role !== currentRole
+    ? {
+        ...ledger,
+        personal: {
+          role: currentRole,
+          teamNet: (ledger.items ?? []).reduce((sum, item) => {
+            if (item.from !== currentRole && item.to !== currentRole) return sum
+            return sum + (item.to === currentRole ? 1 : -1)
+          }, 0),
+          userBalance: 0,
+          entries: (ledger.items ?? []).filter(item => item.from === currentRole || item.to === currentRole).map(item => ({
+            peer: item.from === currentRole ? item.to : item.from,
+            peerName: item.from === currentRole ? (item.toName ?? null) : (item.fromName ?? null),
+            channel: item.channel,
+            balance: item.to === currentRole ? 1 : -1,
+            body: item.body ?? null,
+            createdAt: item.createdAt ?? null,
+            corrections: item.corrections ?? [],
+            ...item.guidance === undefined ? {} : { guidance: item.guidance },
+          })),
+        },
+      }
+    : ledger
+  return (
+    <div className="gemini-ledger-section">
+      <div className="gemini-ledger-tabs" role="tablist" aria-label="账本视角">
+        {currentRoles.map(item => (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={currentRole === item.role}
+            key={item.id}
+            disabled={currentRole === item.role}
+            onClick={() => setSelectedRole(item.role)}
+          >
+            {item.role === 'pollux' ? 'Pollux 视角' : 'Castor 视角'}
+          </button>
+        ))}
+      </div>
+      <LedgerDetailPanel
+        ledger={roleLedger}
+        fallbackText={fallbackText}
+        role={currentRole}
+      />
+    </div>
+  )
+}
+
 export function AgentNetworkCard({
   forest,
   model,
@@ -296,6 +471,8 @@ export function AgentNetworkCard({
   framed = true,
   showLegend = true,
   emptyText = '还没有子 Agent',
+  ledger = null,
+  personalLedger = null,
 }: AgentNetworkCardProps): ReactNode {
   const stageRef = useRef<HTMLDivElement | null>(null)
   const [width, setWidth] = useState(0)
@@ -472,6 +649,13 @@ export function AgentNetworkCard({
           </div>
         )}
       </div>
+      {forest === null ? null : (
+        <LedgerSection
+          forest={forest}
+          ledger={ledger}
+          fallbackText={personalLedger}
+        />
+      )}
     </section>
   )
 }

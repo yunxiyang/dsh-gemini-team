@@ -1,7 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type SessionQueryEngine from '@deepseek-ai/dsh-session-query'
-import type { LedgerChannel, LedgerNode } from '../state/schema.ts'
+import { teamRoles, type LedgerChannel, type LedgerNode, type TeamRole } from '../state/schema.ts'
+import { ledgerViewOf, type LedgerView } from '../ledger-view.ts'
 import type { StateStore } from '../state/store.ts'
 import type { LedgerService } from '../state/ledger.ts'
 
@@ -36,6 +37,8 @@ interface LedgerSnapshot {
     castor: string
     selection: string
   } | null
+  personalLedger: string | null
+  ledger: LedgerView | null
 }
 
 interface ModelSelection {
@@ -104,12 +107,16 @@ async function snapshotOf(
   store: StateStore,
   ledger: LedgerService,
   sessionId: string,
+  personalRoleArg?: TeamRole,
 ): Promise<LedgerSnapshot> {
   const state = await store.readStored(SessionId(sessionId))
   if (state === null) throw new Error(`Session ${sessionId}: gemini-team state is unavailable`)
   const rootId = SessionId(state.rootSessionId)
   const root = state.role === 'pollux' ? state : await store.readStored(rootId)
   if (root?.role !== 'pollux') throw new Error(`Session ${rootId}: team root is not Pollux`)
+  if (state.role === 'castor' && root.castor?.childId !== sessionId) {
+    throw new Error(`Session ${sessionId}: castor is not assigned to ${rootId}`)
+  }
   const agents: LedgerSnapshot['agents'] = {
     pollux: {
       sessionId: root.sessionId,
@@ -137,6 +144,19 @@ async function snapshotOf(
       castorModel = modelLabel(projectedModelSelection(observation.projections?.values))
     }
   }
+  const roles: readonly { role: TeamRole; name: string; sessionId: string | null }[] = [
+    { role: 'pollux', name: 'Pollux', sessionId: root.sessionId },
+    { role: 'castor', name: 'Castor', sessionId: castorState?.childId ?? null },
+  ]
+  const personalRole = personalRoleArg ?? state.role
+  const ledgerView = ledgerViewOf({
+    sessionId,
+    senderRole: state.role,
+    rootSessionId: rootId,
+    ledger: ledger.read(rootId),
+    personalRole,
+    roles,
+  })
   return {
     role: state.role,
     activeTask: root.activeTask === true,
@@ -149,6 +169,8 @@ async function snapshotOf(
       castor: castorState.childId,
       selection: castorModel ?? '',
     },
+    personalLedger: ledgerView.text,
+    ledger: ledgerView,
   }
 }
 
@@ -161,16 +183,26 @@ export function watchLedgerState(
   ctx.inject(['connection'], c => {
     registerPostRoute(c, c.get('connection') as ConnectionHostFace | undefined, LEDGER_STATE_ROUTE, async request => {
       let sessionId: unknown
+      let rawPersonal: unknown
       try {
-        sessionId = recordOf(await request.json())?.sessionId
+        const body = recordOf(await request.json())
+        sessionId = body?.sessionId
+        rawPersonal = body?.personalRole
       } catch {
         return error('dsh-gemini-team/bad-request', 'body is not JSON')
       }
       if (typeof sessionId !== 'string' || sessionId === '') {
         return error('dsh-gemini-team/bad-request', 'missing sessionId')
       }
+      if (rawPersonal !== undefined && rawPersonal !== null
+        && (typeof rawPersonal !== 'string' || !teamRoles.includes(rawPersonal as TeamRole))) {
+        return error('dsh-gemini-team/bad-request', 'invalid personalRole')
+      }
       try {
-        return json({ ok: true, value: await snapshotOf(ctx, store, ledger, sessionId) })
+        return json({
+          ok: true,
+          value: await snapshotOf(ctx, store, ledger, sessionId, rawPersonal as TeamRole | undefined),
+        })
       } catch (reason) {
         return error('dsh-gemini-team/state-unavailable', reason instanceof Error ? reason.message : String(reason))
       }

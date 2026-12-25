@@ -40,6 +40,55 @@ function liveStateOf(value: unknown): AgentNetworkLiveState | null {
     })
   }
   const model = recordOf(state.model)
+  const ledger = recordOf(state.ledger)
+  const personal = recordOf(ledger?.personal)
+  const items = Array.isArray(ledger?.items) ? ledger.items : []
+  const personalEntries = Array.isArray(personal?.entries) ? personal.entries : []
+  const correctionsOf = (value: unknown) => Array.isArray(value)
+    ? value.map(item => recordOf(item)).filter((item): item is Record<string, unknown> => item !== null
+      && typeof item.at === 'number' && typeof item.by === 'string' && typeof item.content === 'string')
+      .map(item => ({ at: item.at as number, by: item.by as string, content: item.content as string }))
+    : []
+  const bodyOf = (value: unknown): string | null | undefined => value === null ? null : typeof value === 'string' ? value : undefined
+  const parsedLedger: AgentNetworkLiveState['ledger'] = ledger === null ? null : {
+    initialized: ledger.initialized === true,
+    items: items.flatMap(raw => {
+      const item = recordOf(raw)
+      return item === null || typeof item.channel !== 'string' || typeof item.from !== 'string' || typeof item.to !== 'string'
+        ? [] : [{
+          channel: item.channel,
+          from: item.from,
+          to: item.to,
+          ...typeof item.fromName === 'string' ? { fromName: item.fromName } : {},
+          ...typeof item.toName === 'string' ? { toName: item.toName } : {},
+          ...typeof item.balance === 'number' ? { balance: item.balance } : {},
+          body: bodyOf(item.body),
+          createdAt: typeof item.createdAt === 'number' ? item.createdAt : null,
+          corrections: correctionsOf(item.corrections),
+          ...typeof item.guidance === 'string' ? { guidance: item.guidance } : {},
+        }]
+    }),
+    personal: personal === null ? null : {
+      ...typeof personal.role === 'string' ? { role: personal.role } : {},
+      ...typeof personal.teamNet === 'number' ? { teamNet: personal.teamNet } : {},
+      ...typeof personal.userBalance === 'number' ? { userBalance: personal.userBalance } : {},
+      entries: personalEntries.flatMap(raw => {
+        const entry = recordOf(raw)
+        return entry === null || typeof entry.peer !== 'string' || typeof entry.channel !== 'string' || typeof entry.balance !== 'number'
+          ? [] : [{
+            peer: entry.peer,
+            ...typeof entry.peerName === 'string' ? { peerName: entry.peerName } : { peerName: null },
+            channel: entry.channel,
+            balance: entry.balance,
+            body: bodyOf(entry.body),
+            createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : null,
+            corrections: correctionsOf(entry.corrections),
+            ...typeof entry.guidance === 'string' ? { guidance: entry.guidance } : {},
+          }]
+      }),
+    },
+    ...typeof ledger.text === 'string' ? { text: ledger.text } : {},
+  }
   return {
     activeTask: state.activeTask === true,
     waitingUser: state.waitingUser === true,
@@ -51,6 +100,8 @@ function liveStateOf(value: unknown): AgentNetworkLiveState | null {
       : typeof model.castor === 'string' && typeof model.selection === 'string'
         ? { castor: model.castor, selection: model.selection }
         : null,
+    ledger: parsedLedger,
+    personalLedger: typeof state.personalLedger === 'string' ? state.personalLedger : null,
   }
 }
 

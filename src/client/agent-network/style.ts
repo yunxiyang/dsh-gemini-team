@@ -424,6 +424,36 @@ export const agentNetworkStyles = String.raw`
 @keyframes gemini-session-status-spin {
   to { transform: rotate(360deg); }
 }
+.gemini-ledger-section {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+.gemini-ledger-tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+.gemini-ledger-tabs button {
+  border: 1px solid var(--dsw-alias-border-l2); border-radius: 5px; padding: 3px 8px;
+  background: transparent; color: inherit; font: inherit; font-size: 11px; cursor: pointer;
+}
+.gemini-ledger-tabs button[aria-selected="true"] { background: var(--dsw-alias-bg-layer-2); }
+.gemini-ledger-tabs button:disabled { cursor: default; opacity: .7; }
+.gemini-ledger-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.gemini-ledger-heading h3 { margin: 0; font-size: 12px; }
+.gemini-ledger-heading span { color: var(--dsw-alias-label-secondary); font-size: 10px; }
+.gemini-ledger-card { border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; padding: 8px; margin-top: 8px; }
+.gemini-ledger-card-head { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; }
+.gemini-ledger-meta, .gemini-ledger-guidance, .gemini-ledger-empty, .gemini-ledger-missing {
+  color: var(--dsw-alias-label-secondary); font-size: 10px; margin-top: 4px;
+}
+.gemini-ledger-body { margin-top: 6px; font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+.gemini-ledger-body > pre, .gemini-ledger-body pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.gemini-ledger-corrections { margin-top: 8px; padding-left: 8px; border-left: 2px solid var(--dsw-alias-border-l2); }
+.gemini-ledger-corrections-title, .gemini-ledger-correction-meta { color: var(--dsw-alias-label-secondary); font-size: 10px; }
+.gemini-ledger-correction { margin-top: 5px; font-size: 10px; overflow-wrap: anywhere; }
+.gemini-ledger-text { margin-top: 8px; font-size: 10px; }
+.gemini-ledger-text pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; }
+.gemini-ledger-all { margin-top: 10px; }
+.gemini-ledger-all-title { font-size: 11px; font-weight: 600; }
+
 @media (prefers-reduced-motion: reduce) {
   .gemini-session-status-spin {
     animation: none;

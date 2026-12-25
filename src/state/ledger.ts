@@ -1,5 +1,5 @@
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import type { Ledger, LedgerChannel, LedgerEntry, LedgerNode } from './schema.ts'
+import type { Ledger, LedgerChannel, LedgerEntry, LedgerInteraction, LedgerNode } from './schema.ts'
 import type { StateStore } from './store.ts'
 
 const routes = new Set([
@@ -10,6 +10,8 @@ const routes = new Set([
 ])
 const singleOpenChannels = new Set<LedgerChannel>(['work', 'question'])
 const teamChannels = new Set<LedgerChannel>(['work', 'question'])
+type TeamChannel = 'work' | 'question'
+interface OpenInteraction { readonly body: string; readonly createdAt?: number }
 
 const keyOf = (entry: Pick<LedgerEntry, 'node' | 'peer' | 'channel'>) =>
   `${entry.node}:${entry.peer}:${entry.channel}`
@@ -24,20 +26,112 @@ export class LedgerError extends Error {
 export class LedgerService {
   constructor(private readonly store: StateStore) {}
 
-  async record(rootId: SessionId, from: LedgerNode, to: LedgerNode, channel: LedgerChannel): Promise<Ledger> {
+  async record(
+    rootId: SessionId,
+    from: LedgerNode,
+    to: LedgerNode,
+    channel: LedgerChannel,
+    open?: OpenInteraction,
+  ): Promise<Ledger> {
     this.assertRoute(from, to)
+    if (channel === 'user' && open !== undefined) {
+      throw new LedgerError('User channel does not accept interaction content', 'GEMINI_LEDGER_ROUTE')
+    }
     return this.store.withTeamLock(rootId, async tx => {
       const current = tx.readLedger(rootId)
       if (current) {
         this.assertBalanced(current)
         this.assertSingleOpen(current)
       }
+      let interactions: LedgerInteraction[] = current?.interactions ?? []
+      if (channel !== 'user') {
+        const teamChannel = channel as TeamChannel
+        const validDirection = channel === 'question'
+          ? ((from === 'pollux' && to === 'castor') || (from === 'castor' && to === 'pollux'))
+          : (from === 'pollux' && to === 'castor') || (open === undefined && from === 'castor' && to === 'pollux')
+        if (!validDirection) {
+          throw new LedgerError(`Invalid team interaction ${from} -> ${to} on ${channel}`, 'GEMINI_LEDGER_ROUTE')
+        }
+        if (open === undefined) {
+          const matching = interactions.find(item => item.channel === teamChannel && item.from === to && item.to === from)
+          if (matching === undefined) {
+            const sameDirectionOpen = current?.entries.some(entry => entry.channel === teamChannel
+              && entry.node === from && entry.peer === to && entry.balance !== 0) ?? false
+            if (sameDirectionOpen) {
+              throw new LedgerError(`Ledger ${rootId}: ${channel} between ${from} and ${to} already has an open interaction`, 'GEMINI_LEDGER_OPEN')
+            }
+            throw new LedgerError(`Ledger ${rootId}: ${channel} interaction requires a body`, 'GEMINI_BAD_CALL')
+          }
+          interactions = interactions.filter(item => item !== matching)
+        }
+      }
+      if (open !== undefined) {
+        const teamChannel = channel as TeamChannel
+        const reverseOpen = current?.entries.some(entry => entry.channel === teamChannel
+          && ((entry.node === from && entry.peer === to) || (entry.node === to && entry.peer === from))
+          && entry.balance !== 0) ?? false
+        if (reverseOpen || interactions.some(item => item.channel === teamChannel
+          && ((item.from === from && item.to === to) || (item.from === to && item.to === from)))) {
+          throw new LedgerError(`Ledger ${rootId}: ${channel} between ${from} and ${to} already has an open interaction`, 'GEMINI_LEDGER_OPEN')
+        }
+        if (open.body.trim() === '') {
+          throw new LedgerError(`Ledger ${rootId}: ${channel} interaction requires a non-empty body`, 'GEMINI_BAD_CALL')
+        }
+        interactions = [...interactions, {
+          channel: teamChannel,
+          from,
+          to,
+          body: open.body,
+          createdAt: open.createdAt ?? Date.now(),
+          corrections: [],
+        }]
+      }
       const next: Ledger = {
         schemaVersion: 1,
         revision: (current?.revision ?? 0) + 1,
+        balanceRevision: (current?.balanceRevision ?? 0) + 1,
         rootSessionId: rootId,
         entries: this.change(current?.entries ?? [], from, to, channel),
+        interactions,
       }
+      this.assertBalanced(next)
+      this.assertSingleOpen(next)
+      await tx.updateLedger(rootId, () => next)
+      return next
+    })
+  }
+
+  async correct(
+    rootId: SessionId,
+    channel: TeamChannel,
+    from: LedgerNode,
+    to: LedgerNode,
+    correction: { readonly by: LedgerNode; readonly content: string },
+  ): Promise<Ledger> {
+    if (correction.by !== from && correction.by !== to) {
+      throw new LedgerError(`Ledger ${rootId}: correction author ${correction.by} is not on ${channel}:${from}:${to}`, 'GEMINI_LEDGER_ROUTE')
+    }
+    if (correction.content.trim() === '') {
+      throw new LedgerError(`Ledger ${rootId}: correction requires non-empty content`, 'GEMINI_BAD_CALL')
+    }
+    return this.store.withTeamLock(rootId, async tx => {
+      const current = tx.readLedger(rootId)
+      if (current === null) throw new LedgerError(`Ledger ${rootId}: no open ${channel} interaction for correction`, 'GEMINI_LEDGER_NO_DEBT')
+      this.assertBalanced(current)
+      this.assertSingleOpen(current)
+      const index = current.interactions.findIndex(item => item.channel === channel && item.from === from && item.to === to)
+      if (index < 0) throw new LedgerError(`Ledger ${rootId}: no open ${channel} interaction for correction`, 'GEMINI_LEDGER_NO_DEBT')
+      const interactions = current.interactions.map((item, itemIndex) => itemIndex === index
+        ? {
+            ...item,
+            corrections: [...item.corrections, {
+              at: Date.now(),
+              by: correction.by,
+              content: correction.content,
+            }],
+          }
+        : item)
+      const next: Ledger = { ...current, revision: current.revision + 1, interactions }
       this.assertBalanced(next)
       this.assertSingleOpen(next)
       await tx.updateLedger(rootId, () => next)
@@ -52,7 +146,9 @@ export class LedgerService {
       const next: Ledger = {
         ...current,
         revision: current.revision + 1,
+        balanceRevision: current.balanceRevision + 1,
         entries: current.entries.map(entry => ({ ...entry, balance: 0 })),
+        interactions: [],
       }
       await tx.updateLedger(rootId, () => next)
       return next
@@ -68,9 +164,11 @@ export class LedgerService {
       const next: Ledger = {
         ...current,
         revision: current.revision + 1,
+        balanceRevision: current.balanceRevision + 1,
         entries: current.entries.map(entry => teamChannels.has(entry.channel)
           ? { ...entry, balance: 0 }
           : entry),
+        interactions: [],
       }
       this.assertBalanced(next)
       await tx.updateLedger(rootId, () => next)

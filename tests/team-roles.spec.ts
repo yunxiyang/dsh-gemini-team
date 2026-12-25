@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { Interactions } from '../src/interactions.ts'
+import { LedgerService } from '../src/state/ledger.ts'
 import { rolePromptOverridesSchema, snapshotSchema, teamRoles } from '../src/state/schema.ts'
 
 describe('two-agent team roles', () => {
@@ -39,6 +40,26 @@ describe('two-agent team roles', () => {
       role: 'castor',
     })
     expect(parsed.success).toBe(false)
+  })
+
+  it('exposes personal ledger text from team_status while retaining role and entries', async () => {
+    const { createElement } = await import('react')
+    const interactions = new Interactions(
+      { on: () => () => undefined } as never,
+      {} as never,
+      { contextOf: async () => ({ role: 'pollux', rootId: 'pollux', root: { activeTask: true, waitingUser: false } }) } as never,
+      {
+        assertValid: () => undefined,
+        total: () => -1,
+        entries: () => [{ node: 'pollux', peer: 'castor', channel: 'work', balance: -1 }],
+        read: () => ({ schemaVersion: 1, revision: 1, balanceRevision: 1, rootSessionId: 'pollux', entries: [], interactions: [] }),
+      } as never,
+      async () => undefined,
+    )
+    const status = await interactions.status({ agent: { id: 'pollux' } } as never)
+    expect(status).toMatchObject({ role: 'pollux', activeTask: true, waitingUser: false, total: -1 })
+    expect(status.personalLedger).toContain('个人账本（以 Pollux / pollux 为中心）')
+    void createElement
   })
 
   it('tells Pollux how to start work when a team action requires an active work', async () => {

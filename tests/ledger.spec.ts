@@ -37,7 +37,7 @@ describe('team ledger', () => {
     const { service } = ledgerFixture()
     const root = SessionId('ledger-direction')
 
-    await service.record(root, 'pollux', 'castor', 'question')
+    await service.record(root, 'pollux', 'castor', 'question', { body: '请确认当前实现' })
 
     expect(service.balance(root, 'pollux', 'castor', 'question')).toBe(-1)
     expect(service.balance(root, 'castor', 'pollux', 'question')).toBe(1)
@@ -47,11 +47,11 @@ describe('team ledger', () => {
     const { service, current } = ledgerFixture()
     const root = SessionId('ledger-single-open')
 
-    await service.record(root, 'pollux', 'castor', 'question')
+    await service.record(root, 'pollux', 'castor', 'question', { body: '请确认当前实现' })
     const before = current()
 
     await expect(service.record(root, 'pollux', 'castor', 'question'))
-      .rejects.toThrow(/2 open interactions/)
+      .rejects.toThrow(/already has an open interaction/)
     expect(current()).toBe(before)
   })
 
@@ -59,8 +59,8 @@ describe('team ledger', () => {
     const { service } = ledgerFixture()
     const root = SessionId('ledger-settle-team')
 
-    await service.record(root, 'pollux', 'castor', 'work')
-    await service.record(root, 'castor', 'pollux', 'question')
+    await service.record(root, 'pollux', 'castor', 'work', { body: '完成这项工作' })
+    await service.record(root, 'castor', 'pollux', 'question', { body: '当前实现如下' })
     await service.settleTeam(root)
 
     expect(service.entries(root).filter(entry => entry.channel !== 'user')

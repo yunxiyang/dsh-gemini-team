@@ -4,11 +4,13 @@ import type { Domain, KvTable } from '@deepseek-ai/dsh-storage-domain'
 import {
   geminiTeamDomainSpec,
   ledgerSchema,
+  legacyLedgerSchema,
   rolePromptOverridesSchema,
   checkpointStateSchema,
   snapshotSchema,
   type CheckpointState,
   type Ledger,
+  type LedgerEntry,
   type RolePromptOverrides,
   type Snapshot,
   type TeamRole,
@@ -28,7 +30,7 @@ export class StateStore {
   private constructor(
     private readonly domain: Domain<typeof geminiTeamDomainSpec>,
     private readonly table: KvTable<SessionId, Snapshot>,
-    private readonly ledgerTable: KvTable<SessionId, Ledger>,
+    private readonly ledgerTable: KvTable<SessionId, Record<string, unknown>>,
     private readonly checkpointTable: KvTable<SessionId, CheckpointState>,
     private readonly global: Domain<typeof geminiTeamDomainSpec>['global'],
   ) {}
@@ -67,7 +69,17 @@ export class StateStore {
   }
 
   readLedger(rootId: SessionId): Ledger | null {
-    return this.ledgerTable.get(rootId) ?? null
+    const stored = this.ledgerTable.get(rootId)
+    if (stored === undefined) return null
+    const legacy = legacyLedgerSchema.safeParse(stored)
+    if (legacy.success) {
+      return {
+        ...legacy.data,
+        balanceRevision: legacy.data.revision,
+        interactions: [],
+      }
+    }
+    return ledgerSchema.parse(stored)
   }
 
   readCheckpoint(sessionId: SessionId): CheckpointState | null {
@@ -132,6 +144,10 @@ export class StateStore {
     const next = ledgerSchema.parse(change(previous))
     if (next.rootSessionId !== root || next.revision !== (previous?.revision ?? 0) + 1) {
       throw new Error(`Ledger ${root}: invalid root identity or revision`)
+    }
+    const previousBalanceRevision = previous?.balanceRevision ?? 0
+    if (next.balanceRevision !== previousBalanceRevision && next.balanceRevision !== previousBalanceRevision + 1) {
+      throw new Error(`Ledger ${root}: invalid balance revision`)
     }
     await this.ledgerTable.put(root, next)
     return next

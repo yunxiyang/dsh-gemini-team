@@ -21,7 +21,7 @@ Pollux 与 Castor 之间只有三种交互：
 - `question`：一方提问，另一方回答。
 - `user`：用户与 Pollux 的对话。
 
-Castor 的 `notify_pollux` 用于发送可重复的中间通知，不改变账本；`report_pollux_result` 和 `report_pollux_failure` 用于结清当前 `work`。Pollux 的 `correct_castor` 用于向 Castor 发送方向纠正。
+Castor 的 `notify_pollux` 用于发送可重复的中间通知，不改变账本；`report_pollux_result` 和 `report_pollux_failure` 用于结清当前 `work`。Pollux 的 `correct_castor` 用于向 Castor 发送方向纠正。账本新格式为开放的 `work`/`question` 保存正文、方向、创建时间与纠正记录；`personalLedger` 显示以当前角色为中心的开放正文、方向、等待关系、纠正与结清指引；`user` 不保存正文、不参与净额与唤醒。缺少正文的旧开放团队条目不可按新格式猜补或结清，必须先走既有显式恢复流程。
 
 Pollux 每次结束 turn 都必须调用一个终止工具，明确结束目的。若 Pollux 忘记调用，插件通过结束时的检查恢复终止意图，并执行程序侧动作。
 
@@ -37,9 +37,10 @@ Pollux 每次结束 turn 都必须调用一个终止工具，明确结束目的�
 
 Supervisor 只处理账本中仍然成立的未结清交互。它不判断业务内容，只负责：
 
-- 在 Pollux 或 Castor 空闲时提醒对应角色继续处理未结清交互。
+- 在 Pollux 或 Castor 空闲且满足实际唤醒条件时提醒对应角色继续处理未结清交互；`user` 不唤醒。
 - 恢复离线团队会话。
-- 在账本损坏、运行时恢复失败或连续提醒没有进展时停止团队，并把明确原因交回 Pollux。
+- 每个角色在同一 `balanceRevision` 内最多收到 3 次递进提醒；实际 `work`/`question` 余额变化重置计数；一次有效巡检发送第 3 次提醒后，下一次角色仍符合实际可唤醒条件且仍有待办时才停止团队，避免无进展循环。
+- 在账本损坏或运行时无法恢复时停止团队，并把明确原因交回 Pollux。
 
 ## 记忆
 
