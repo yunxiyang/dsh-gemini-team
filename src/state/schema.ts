@@ -170,9 +170,16 @@ export const ledgerSchema = z.strictObject({
 })
 
 export type Ledger = z.infer<typeof ledgerSchema>
+export type LegacyLedger = z.infer<typeof legacyLedgerSchema>
+export type StoredLedger = Ledger | LegacyLedger
 export type LedgerEntry = z.infer<typeof ledgerEntry>
 export type LedgerInteraction = z.infer<typeof ledgerInteractionSchema>
 export type LedgerCorrection = z.infer<typeof ledgerCorrectionSchema>
+
+// The authoritative domain boundary accepts the exact old balance-only layout
+// so `StateStore.readLedger()` can present its in-memory compatibility view.
+// Business reads/writes still parse `ledgerSchema` strictly.
+export const storedLedgerSchema = z.union([legacyLedgerSchema, ledgerSchema])
 
 export const geminiTeamDomainSpec = defineDomain({
   name: 'gemini_team',
@@ -184,7 +191,7 @@ export const geminiTeamDomainSpec = defineDomain({
   },
   tables: {
     sessions: domainTable<SessionId, Snapshot>(snapshotSchema),
-    ledgers: domainTable<SessionId, Ledger>(ledgerSchema),
+    ledgers: domainTable<SessionId, StoredLedger>(storedLedgerSchema),
     checkpoints: domainTable<SessionId, CheckpointState>(checkpointStateSchema),
   },
 })

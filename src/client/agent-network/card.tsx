@@ -1,11 +1,12 @@
 import type { CSSProperties, ReactNode } from 'react'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { IconWorkspaceTreeOutlineRegular, MarkdownText, StateDot, type MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { AgentNetworkForest, AgentNetworkLiveState, AgentNetworkLedger, AgentNetworkLedgerEntry, AgentNetworkLedgerItem, AgentNetworkNode } from './model.ts'
+import type { AgentNetworkForest, AgentNetworkLiveState, AgentNetworkLedger, AgentNetworkNode } from './model.ts'
 import { agentNetworkFromSnapshot, applyAgentNetworkState, compactDuration, compactNumber, initialsOf } from './model.ts'
 import { useAgentNetworkLiveState } from './live-state.ts'
 import { CastorModelPicker } from './castor-model.tsx'
 import { parsePolluxTaskList } from './task-list.ts'
+import { LedgerDetailPanel } from './ledger-panel.tsx'
 
 const CARD_H = 116
 const COMPACT_H = 92
@@ -287,117 +288,6 @@ function layoutForest(forest: AgentNetworkForest, width: number, compact: boolea
     cardH,
     narrow,
   }
-}
-
-function ledgerTime(value: number | null | undefined): string {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return ''
-  return new Date(value).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
-}
-
-function LedgerTextBody({ body, labels }: { body: string | null | undefined; labels: MarkdownLabels }): ReactNode {
-  return body === undefined || body === null
-    ? <div className="gemini-ledger-body gemini-ledger-missing">旧账本未保存正文，不猜测、不自动迁移。</div>
-    : <div className="gemini-ledger-body"><MarkdownText text={body} labels={labels} omitHtml textInteractionSource /></div>
-}
-
-function LedgerCorrectionList({ corrections, labels }: {
-  corrections: AgentNetworkLedgerItem['corrections']
-  labels: MarkdownLabels
-}): ReactNode {
-  if (!corrections || corrections.length === 0) return null
-  return (
-    <div className="gemini-ledger-corrections">
-      <div className="gemini-ledger-corrections-title">纠正记录（{corrections.length}）</div>
-      {corrections.map((correction, index) => (
-        <div className="gemini-ledger-correction" key={`${correction.at}:${index}`}>
-          <div className="gemini-ledger-correction-meta">{ledgerTime(correction.at)} · {correction.by}</div>
-          <MarkdownText text={correction.content} labels={labels} omitHtml textInteractionSource />
-        </div>
-      ))}
-    </div>
-  )
-}
-
-function LedgerDetailPanel({
-  ledger,
-  fallbackText,
-  role,
-}: {
-  ledger: AgentNetworkLedger
-  fallbackText: string | null | undefined
-  role: string | null
-}): ReactNode {
-  const labels = useMemo<MarkdownLabels>(() => ({
-    code: {
-      copyLabel: '复制',
-      copiedLabel: '已复制',
-      toolbarLabels: { codeLabel: '代码', wrapLabel: '自动换行', unwrapLabel: '取消自动换行' },
-    },
-    footnotes: '脚注',
-  }), [])
-  const allItems = ledger.items ?? []
-  const personal = ledger.personal
-  const personalEntries: readonly AgentNetworkLedgerEntry[] = personal?.entries ?? []
-  const teamEntries = personalEntries.filter(entry => entry.channel !== 'user')
-  const visiblePersonalEntries = role === null ? [] : personalEntries
-  return (
-    <section className="gemini-ledger-panel" aria-label="账本详情">
-      <div className="gemini-ledger-heading">
-        <h3>账本</h3>
-        <span>{personal
-          ? `${personal.role ?? role ?? ''} · 团队净额 ${personal.teamNet ?? 0} · 用户余额 ${personal.userBalance ?? 0}`
-          : '全队未结清交互'}</span>
-      </div>
-      {ledger.initialized === false ? <div className="gemini-ledger-empty">账本尚未初始化。</div> : null}
-      {role !== null && personal !== null ? (
-        <div className="gemini-ledger-personal">
-          {visiblePersonalEntries.length === 0 ? <div className="gemini-ledger-empty">当前角色没有未结清交互。</div> : null}
-          {visiblePersonalEntries.map((entry, index) => (
-            <article className="gemini-ledger-card" key={`${entry.peer}:${entry.channel}:${index}`}>
-              <header className="gemini-ledger-card-head">
-                <strong>{entry.channel === 'work' ? '工作' : entry.channel === 'question' ? '问答' : '用户'}</strong>
-                <span>{entry.peerName ?? entry.peer} · 余额 {entry.balance > 0 ? `+${entry.balance}` : entry.balance}</span>
-              </header>
-              {entry.channel !== 'user' ? (
-                <>
-                  <div className="gemini-ledger-meta">
-                    {entry.balance > 0 ? '待你回应' : '你在等待'}
-                    {entry.createdAt ? ` · ${ledgerTime(entry.createdAt)}` : ''}
-                  </div>
-                  <LedgerTextBody body={entry.body} labels={labels} />
-                  <LedgerCorrectionList corrections={entry.corrections} labels={labels} />
-                  {entry.guidance ? <div className="gemini-ledger-guidance">{entry.guidance}</div> : null}
-                </>
-              ) : (
-                <div className="gemini-ledger-guidance">用户通道不保存正文，不计入团队净额。</div>
-              )}
-            </article>
-          ))}
-        </div>
-      ) : null}
-      {ledger.text ? <details className="gemini-ledger-text"><summary>查看个人账本文本</summary><pre>{ledger.text}</pre></details>
-        : fallbackText ? <details className="gemini-ledger-text"><summary>查看个人账本文本</summary><pre>{fallbackText}</pre></details> : null}
-      <div className="gemini-ledger-all">
-        <div className="gemini-ledger-all-title">全队未结清（{allItems.length}）</div>
-        {allItems.length === 0 ? <div className="gemini-ledger-empty">全队当前没有未结清交互。</div> : null}
-        {allItems.map((item, index) => (
-          <article className="gemini-ledger-card" key={`${item.channel}:${item.from}:${item.to}:${index}`}>
-            <header className="gemini-ledger-card-head">
-              <strong>{item.channel === 'work' ? '工作' : '问答'}</strong>
-              <span>{item.fromName ?? item.from} → {item.toName ?? item.to}</span>
-            </header>
-            <div className="gemini-ledger-meta">
-              {item.createdAt ? ledgerTime(item.createdAt) : ''}
-              {item.balance !== undefined ? ` · 余额 ${item.balance > 0 ? `+${item.balance}` : item.balance}` : ''}
-            </div>
-            <LedgerTextBody body={item.body} labels={labels} />
-            <LedgerCorrectionList corrections={item.corrections} labels={labels} />
-            {item.guidance ? <div className="gemini-ledger-guidance">{item.guidance}</div> : null}
-          </article>
-        ))}
-      </div>
-    </section>
-  )
 }
 
 function LedgerSection({ forest, ledger, fallbackText }: {

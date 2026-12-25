@@ -1,9 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { LedgerPanel } from './agent-network/ledger-panel.tsx'
 
 const ROLE_PROMPT_ROUTE = 'api/dsh-gemini-team/role-prompt'
 const ROLE_PROMPT_DRAFT_PREFIX = 'dsh.gemini-team.role-prompt.draft.'
 
 export const ROLE_PROMPT_VIEW_ID = 'gemini-team-role-prompt'
+export const LEDGER_VIEW_ID = 'gemini-team-ledger'
 
 interface RolePromptValue {
   readonly role: RolePromptRole
@@ -300,6 +302,7 @@ function visiblePreset(value: unknown): boolean {
 export function installRolePromptView(ctx: RolePromptClientContext): () => void {
   const current = ctx.uiSession.adapter.current
   let disposeView: (() => void) | undefined
+  let disposeLedger: (() => void) | undefined
   let stopProjection: (() => void) | undefined
   let subscribedProjection: RolePromptProjection | undefined
 
@@ -325,6 +328,17 @@ export function installRolePromptView(ctx: RolePromptClientContext): () => void 
       disposeView()
       disposeView = undefined
     }
+    if (visible && disposeLedger === undefined) {
+      disposeLedger = ctx.slots.inject('conversation.view', () => ctx.slots.register({
+        name: 'conversation.view',
+        id: LEDGER_VIEW_ID,
+        order: 41,
+        label: '账本',
+      }, LedgerPanel))
+    } else if (!visible && disposeLedger !== undefined) {
+      disposeLedger()
+      disposeLedger = undefined
+    }
   }
 
   const stopCurrent = current.subscribe(sync)
@@ -333,5 +347,6 @@ export function installRolePromptView(ctx: RolePromptClientContext): () => void 
     stopCurrent()
     stopProjection?.()
     disposeView?.()
+    disposeLedger?.()
   }
 }

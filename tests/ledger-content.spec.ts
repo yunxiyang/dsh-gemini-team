@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { ledgerSchema, legacyLedgerSchema, type Ledger } from '../src/state/schema.ts'
 import { LedgerService } from '../src/state/ledger.ts'
+import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
+import { geminiTeamDomainSpec, storedLedgerSchema } from '../src/state/schema.ts'
 
 function fixture(initial: Ledger | null = null) {
   let str = initial === null ? null : JSON.stringify(initial)
@@ -199,7 +201,6 @@ describe('gemini interaction and client ledger views', () => {
 })
 
 
-import { legacyLedgerSchema as legacyReadSchema } from '../src/state/schema.ts'
 import { StateStore as RealStateStore } from '../src/state/store.ts'
 
 describe('legacy balance-only storage compatibility', () => {
@@ -221,7 +222,7 @@ describe('legacy balance-only storage compatibility', () => {
       }),
     }
     const store = await RealStateStore.open({ storageDomain: { open: async () => domain } } as never)
-    expect(legacyReadSchema.safeParse(rows.get('pollux')).success).toBe(true)
+    expect(legacyLedgerSchema.safeParse(rows.get('pollux')).success).toBe(true)
     const read = store.readLedger(SessionId('pollux'))
     expect(read).toMatchObject({ revision: 2, balanceRevision: 2, interactions: [] })
     expect(rows.get('pollux')).not.toHaveProperty('interactions')
@@ -234,5 +235,130 @@ describe('legacy balance-only storage compatibility', () => {
     expect(reset.balanceRevision).toBe(3)
     expect(reset.entries.every(entry => entry.balance === 0)).toBe(true)
     await store.close()
+  })
+})
+
+
+describe('real storage-domain legacy ledger compatibility', () => {
+  function facilityWith(rows: Record<string, unknown>, sessions: Record<string, unknown> = {}, checkpoints: Record<string, unknown> = {}) {
+    const unit = {
+      loadAll: async () => ({ tables: { ledgers: rows, sessions, checkpoints }, global: null }),
+      close: async () => undefined,
+      putRecord: async (_table: string, _key: string, value: unknown) => {
+        if (_table === 'ledgers') rows[_key] = structuredClone(value)
+      },
+    }
+    const facility = new DomainFacility({
+      logger: { error: () => undefined, warn: () => undefined },
+      storage: { backend: { get: () => ({ kv: { open: async () => unit } }) } },
+    } as never, { backend: 'fixture' })
+    return { facility, unit, rows }
+  }
+
+  it('opens real DomainFacility with legacy three-field ledger, returns view without write-back, and supports explicit reset', async () => {
+    const legacy = {
+      schemaVersion: 1, revision: 2, rootSessionId: 'legacy-root', entries: [
+        { node: 'pollux', peer: 'castor', channel: 'work', balance: -1 },
+        { node: 'castor', peer: 'pollux', channel: 'work', balance: 1 },
+      ],
+    }
+    const f = facilityWith({ 'legacy-root': structuredClone(legacy) })
+    const store = await RealStateStore.open({ storageDomain: f.facility } as never)
+    expect(store.readLedger(SessionId('legacy-root'))).toEqual({ ...legacy, balanceRevision: 2, interactions: [] })
+    expect(f.rows['legacy-root']).toEqual(legacy)
+    expect(f.rows['legacy-root']).not.toHaveProperty('interactions')
+    const service = new LedgerService(store)
+    await expect(service.record(SessionId('legacy-root'), 'castor', 'pollux', 'work')).rejects.toThrow(/already has an open interaction|requires a body/)
+    expect(f.rows['legacy-root']).not.toHaveProperty('interactions')
+    await service.reset(SessionId('legacy-root'))
+    const reset = store.readLedger(SessionId('legacy-root'))!
+    expect(reset).toMatchObject({ revision: 3, balanceRevision: 3, interactions: [] })
+    expect(reset.entries.every(entry => entry.balance === 0)).toBe(true)
+    expect(f.rows['legacy-root']).toMatchObject({ revision: 3, balanceRevision: 3, interactions: [] })
+    await store.close()
+  })
+
+  it('opens a valid new ledger and rejects malformed old/new records before StateStore can read them', async () => {
+    const validNew = {
+      schemaVersion: 1, revision: 2, balanceRevision: 2, rootSessionId: 'new-root',
+      entries: [{ node: 'pollux', peer: 'castor', channel: 'work', balance: -1 }, { node: 'castor', peer: 'pollux', channel: 'work', balance: 1 }],
+      interactions: [{ channel: 'work', from: 'pollux', to: 'castor', body: '原文', createdAt: 1, corrections: [] }],
+    }
+    const f = facilityWith({ 'new-root': validNew })
+    const store = await RealStateStore.open({ storageDomain: f.facility } as never)
+    expect(store.readLedger(SessionId('new-root'))).toEqual(validNew)
+    await store.close()
+    const malformed = facilityWith({ 'bad-root': { schemaVersion: 1, revision: 2, rootSessionId: 'bad-root', entries: 'broken' } })
+    await expect(malformed.facility.open(geminiTeamDomainSpec)).rejects.toMatchObject({ code: 'invalid-record' })
+    const malformedNew = facilityWith({ 'bad-root': { ...validNew, rootSessionId: 'bad-root', balanceRevision: 0 } })
+    await expect(malformedNew.facility.open(geminiTeamDomainSpec)).rejects.toMatchObject({ code: 'invalid-record' })
+    const malformedLegacy = facilityWith({ 'bad-root': { schemaVersion: 1, revision: 2, rootSessionId: 'bad-root', entries: [], extra: true } })
+    await expect(malformedLegacy.facility.open(geminiTeamDomainSpec)).rejects.toMatchObject({ code: 'invalid-record' })
+    const malformedInteraction = facilityWith({ 'bad-root': { ...validNew, rootSessionId: 'bad-root', interactions: [{ ...validNew.interactions[0], body: '' }] } })
+    await expect(malformedInteraction.facility.open(geminiTeamDomainSpec)).rejects.toMatchObject({ code: 'invalid-record' })
+    expect(storedLedgerSchema.safeParse(validNew).success).toBe(true)
+    expect(storedLedgerSchema.safeParse({ ...validNew, revision: 0 }).success).toBe(false)
+    expect(storedLedgerSchema.safeParse({ ...validNew, rootSessionId: '' }).success).toBe(false)
+    expect(storedLedgerSchema.safeParse({ ...validNew, schemaVersion: 2 }).success).toBe(false)
+  })
+})
+
+
+
+import { readLedger, ledgerOf, LedgerDetailPanel } from '../src/client/agent-network/ledger-panel.tsx'
+
+describe('standalone ledger tab data and rendering', () => {
+  it('posts sessionId and personalRole to the existing state API, surfaces errors, and maps ledger payload', async () => {
+    const calls: Array<{ body: unknown; signal: AbortSignal | null | undefined }> = []
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      calls.push({ body: JSON.parse(String(init?.body)), signal: init?.signal })
+      if (calls.length === 1) {
+        return new Response(JSON.stringify({ ok: false, error: { code: 'state-unavailable', message: '账本读取失败' } }), { status: 500 })
+      }
+      return new Response(JSON.stringify({
+        ok: true,
+        value: {
+          ledger: {
+            initialized: true,
+            items: [{ channel: 'work', from: 'pollux', to: 'castor', body: '**原样正文**', createdAt: 1, corrections: [{ at: 2, by: 'pollux', content: '**纠正**' }] }],
+            personal: null,
+            text: '文本',
+          },
+          personalLedger: '文本',
+        },
+      }), { status: 200 })
+    }) as never
+    try {
+      const signal = new AbortController().signal
+      await expect(readLedger('pollux-1', null, signal)).rejects.toThrow('账本读取失败')
+      expect((calls[0]!.body as { sessionId: string })).toEqual({ sessionId: 'pollux-1' })
+      const ledger = await readLedger('pollux-1', 'castor', signal)
+      expect(calls[1]!.body).toEqual({ sessionId: 'pollux-1', personalRole: 'castor' })
+      expect(ledger.items?.[0]?.body).toBe('**原样正文**')
+      expect(ledger.items?.[0]?.corrections).toEqual([{ at: 2, by: 'pollux', content: '**纠正**' }])
+      expect(ledgerOf({ ok: true, value: { ledger: { items: [] } } })).toEqual({ initialized: false, items: [], personal: null })
+      expect(ledgerOf({ ok: true, value: { ledger: null } })).toBeNull()
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
+  it('renders independent ledger detail through the host Markdown component and preserves original body text', () => {
+    const markup = renderToStaticMarkup(createElement(LedgerDetailPanel, {
+      ledger: {
+        initialized: true,
+        items: [{ channel: 'work', from: 'pollux', to: 'castor', fromName: 'Pollux', toName: 'Castor', balance: 1, body: '**原样正文**', createdAt: 1, corrections: [{ at: 2, by: 'pollux', content: '**纠正**' }], guidance: 'report_pollux_result 结清' }],
+        personal: { role: 'pollux', teamNet: -1, userBalance: 0, entries: [] },
+        text: '个人账本文本',
+      },
+      fallbackText: null,
+      role: 'pollux',
+    }))
+    expect(markup).toContain('账本详情')
+    expect(markup).toContain('**原样正文**')
+    expect(markup).toContain('**纠正**')
+    expect(markup).toContain('report_pollux_result 结清')
+    expect(markup).toContain('个人账本文本')
   })
 })

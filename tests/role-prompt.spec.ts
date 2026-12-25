@@ -4,6 +4,7 @@ import { ROLE_PROMPT_ROUTE, watchRolePrompt } from '../src/host/role-prompt.ts'
 import { installRole, roleInstructionFor, roleInstructions } from '../src/roles.ts'
 import {
   ROLE_PROMPT_VIEW_ID,
+  LEDGER_VIEW_ID,
   clearRolePromptDraft,
   installRolePromptView,
   readRolePromptDraft,
@@ -287,32 +288,45 @@ describe('dynamic conversation view registration', () => {
     }
 
     const dispose = installRolePromptView(ctx)
-    expect(registrations).toHaveLength(1)
+    expect(registrations).toHaveLength(2)
     expect(registrations[0]).toMatchObject({
       active: true,
       id: ROLE_PROMPT_VIEW_ID,
       order: 40,
       label: '提示词',
     })
+    expect(registrations[1]).toMatchObject({
+      active: true,
+      id: LEDGER_VIEW_ID,
+      order: 41,
+      label: '账本',
+    })
 
     pollux.set('standard')
     expect(injected[0]?.active).toBe(false)
+    expect(injected[1]?.active).toBe(false)
 
     pollux.set('pollux')
-    expect(registrations).toHaveLength(2)
-    expect(registrations[1]?.active).toBe(true)
+    expect(registrations).toHaveLength(4)
+    expect(registrations[2]?.active).toBe(true)
+    expect(registrations[3]?.active).toBe(true)
 
     current.set(bind('castor-1', castor))
-    expect(registrations[1]?.active).toBe(true)
+    expect(registrations[2]?.active).toBe(true)
+    expect(registrations[3]?.active).toBe(true)
 
     current.set(bind('standard-1', standard))
-    expect(registrations[1]?.active).toBe(false)
+    expect(registrations[2]?.active).toBe(false)
+    expect(registrations[3]?.active).toBe(false)
 
     current.set(bind('castor-1', castor))
-    expect(registrations).toHaveLength(3)
+    expect(registrations).toHaveLength(6)
+    expect(registrations[4]?.id).toBe(ROLE_PROMPT_VIEW_ID)
+    expect(registrations[5]?.id).toBe(LEDGER_VIEW_ID)
 
     dispose()
-    expect(registrations[2]?.active).toBe(false)
+    expect(registrations[4]?.active).toBe(false)
+    expect(registrations[5]?.active).toBe(false)
   })
 })
 

@@ -429,6 +429,8 @@ export const agentNetworkStyles = String.raw`
   padding-top: 12px;
   border-top: 1px solid var(--dsw-alias-border-l2);
 }
+.gemini-ledger-view { box-sizing: border-box; padding: 12px; min-width: 0; }
+.gemini-ledger-view .gemini-ledger-panel { margin-top: 0; }
 .gemini-ledger-tabs { display: flex; gap: 6px; margin-bottom: 8px; }
 .gemini-ledger-tabs button {
   border: 1px solid var(--dsw-alias-border-l2); border-radius: 5px; padding: 3px 8px;
