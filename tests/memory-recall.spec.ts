@@ -506,7 +506,7 @@ describe('pollux memory recall', () => {
       { question: '回忆', memories: [{ ref, content: '传错的记忆内容' }] },
       llm,
       new AbortController().signal,
-    )).rejects.toThrow('召回工具实现有问题：记忆编号 S1M1 对应的数据库记忆内容与传入内容不一致。请通知用户修改工具；继续重试会持续失败。')
+    )).rejects.toThrow('召回工具实现有问题：记忆编号 S1M1 对应的数据库记忆内容与传入内容不一致。请通知用户修改工具；继续重试会持续失败。\n数据库中的记忆正文：数据库中的记忆')
   })
 
   it('accepts recalled content that includes its reference prefix', async () => {
@@ -814,7 +814,7 @@ describe('recall_memory local call log', () => {
     await expect(harness.tool.execute(
       { question: '回忆', memories: [{ ref, content: '被改写的记忆' }] },
       recallToolExec(harness.pollux, 'call_validate_mismatch'),
-    )).rejects.toThrow('召回工具实现有问题：记忆编号 S1M1 对应的数据库记忆内容与传入内容不一致。请通知用户修改工具；继续重试会持续失败。')
+    )).rejects.toThrow('召回工具实现有问题：记忆编号 S1M1 对应的数据库记忆内容与传入内容不一致。请通知用户修改工具；继续重试会持续失败。\n数据库中的记忆正文：需要召回的旧记忆')
     expect(harness.streamRequests).toHaveLength(0)
 
     const raw = readFileSync(recallLogFilePath(harness.logDirectory, at), 'utf8')
@@ -842,7 +842,52 @@ describe('recall_memory local call log', () => {
     })
   })
 
+  it('shows the exact database body for internal-space mismatches without logging it', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'gemini-recall-log-mismatch-spaces-'))
+    roots.push(root)
+    const at = new Date(2026, 11, 23, 10, 33, 30)
+    const statement = '目标会话运行于 desktop 环境，使用与当前工作区构建一致的 arch 插件。'
+    const passed = '目标会话运行于desktop环境，使用与当前工作区构建一致的arch插件。'
+    const harness = createRecallLogHarness({ root, statements: [statement], now: () => at })
+    const ref = harness.refs[0]!
+    const original = `召回工具实现有问题：记忆编号 ${ref} 对应的数据库记忆内容与传入内容不一致。请通知用户修改工具；继续重试会持续失败。`
+    let error: unknown
+    try {
+      await harness.tool.execute(
+        { question: '回忆', memories: [{ ref, content: passed }] },
+        recallToolExec(harness.pollux, 'call_validate_spaces'),
+      )
+    } catch (caught) {
+      error = caught
+    }
+    expect(error).toBeInstanceOf(Error)
+    const message = (error as Error).message
+    expect(message).toBe(`${original}\n数据库中的记忆正文：${statement}`)
+    expect(message.startsWith(original + '\n')).toBe(true)
+    expect(message).toContain(statement)
+    expect(message.indexOf('数据库中的记忆正文：')).toBe(original.length + 1)
+    expect(harness.streamRequests).toHaveLength(0)
+
+    const raw = readFileSync(recallLogFilePath(harness.logDirectory, at), 'utf8')
+    expect(raw).not.toContain(statement)
+    expect(raw).not.toContain('数据库中的记忆正文')
+    expect(raw).not.toContain(original)
+    expect(raw).not.toContain('Error:')
+    const entries = readRecallLogEntries(harness.logDirectory, at)
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({
+      callId: 'call_validate_spaces',
+      success: false,
+      failure: { stage: 'validate', code: 'memory_content_mismatch' },
+      memories: [{ ref, content: passed }],
+      extraction: { role: 'castor', calls: 0 },
+    })
+    expect(entries[0]).not.toHaveProperty('result')
+    expect(raw.split('\n').filter(Boolean)).toHaveLength(1)
+  })
+
   it('logs state and model-selection failures before any extraction call', async () => {
+
     const at = new Date(2026, 11, 23, 10, 34, 0)
     const stateRoot = mkdtempSync(join(tmpdir(), 'gemini-recall-log-state-'))
     roots.push(stateRoot)

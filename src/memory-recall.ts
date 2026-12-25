@@ -294,7 +294,7 @@ export class MemoryRecall {
       if (suppliedBody === expected) continue
       markFailure(diagnostics, 'validate', 'memory_content_mismatch')
       throw new Error(
-        `召回工具实现有问题：记忆编号 ${item.ref} 对应的数据库记忆内容与传入内容不一致。请通知用户修改工具；继续重试会持续失败。`,
+        `召回工具实现有问题：记忆编号 ${item.ref} 对应的数据库记忆内容与传入内容不一致。请通知用户修改工具；继续重试会持续失败。\n数据库中的记忆正文：${expected}`,
       )
     }
     const requestedRefs = resolved.map(ref => ref.ref)
