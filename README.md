@@ -10,7 +10,7 @@ DeepSeek Harness 的双 Agent 团队插件。用户只与根 Agent **Pollux** �
     └── Castor（continuable subagent Session）
 ```
 
-- **Pollux**：面向用户，维护自然语言任务清单，判断是否直接回答或把工作交给 Castor。Pollux 的工具集只包含团队、任务清单和终止交互所需的工具。
+- **Pollux**：面向用户，维护自然语言任务清单，判断是否直接回答或把工作交给 Castor。Pollux 的模型工具集固定为 13 个 Gemini 工具白名单（团队、任务清单、记忆召回与终止交互所需）；MCP 等任何额外注册的工具不会进入 Pollux 的模型声明或执行路径。
 - **Castor**：拥有完整执行工具集，包括工作区读写、命令、测试、Skill、Job、Schedule 和 Web Fetch，并通过通知和最终报告工具向 Pollux 交付阶段检查点与最终结果。
 - **团队账本**：记录 Pollux 与 Castor 之间的 `work`、`question` 和用户通道交互。Supervisor 定期检查未结清交互、恢复离线 Agent，并处理运行时或账本异常。
 - **终止意图**：Pollux 每次结束 turn 都必须调用一个终止工具；缺失时通过 `agent/turn-stopping` 发起结构化恢复，避免 loop 静默结束。

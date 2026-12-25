@@ -19,6 +19,7 @@ import { installRole, roleForPreset, roleInstructionFor } from './roles.ts'
 import { Interactions } from './interactions.ts'
 import { installTeamTools } from './tools.ts'
 import { installPolluxRecallTool } from './memory-recall.ts'
+import { assertPolluxToolFilter, installPolluxToolFilter, type PolluxToolFilter } from './pollux-tools.ts'
 import { Supervisor } from './supervisor.ts'
 import { terminalPreStepDecision } from './pollux-terminal.ts'
 import { admitPreStepUserInput, filterIgnoredSettlements, hasBusinessInput, partitionWaitingInput } from './waiting-user.ts'
@@ -72,6 +73,7 @@ export async function apply(ctx: Context): Promise<void> {
   supervisor.start()
 
   const disposers = new Map<Agent, () => void>()
+  const polluxFilters = new Map<Agent, PolluxToolFilter>()
   const selectedPresets = new WeakMap<Agent, string>()
   const observedPresets = new WeakMap<Agent, string | null>()
 
@@ -94,21 +96,69 @@ export async function apply(ctx: Context): Promise<void> {
     return declared ?? composed ?? null
   }
 
+  function disposeAgentResources(agent: Agent): void {
+    const dispose = disposers.get(agent)
+    disposers.delete(agent)
+    dispose?.()
+  }
+
+  function disposeAgentFilter(agent: Agent): void {
+    const filter = polluxFilters.get(agent)
+    polluxFilters.delete(agent)
+    filter?.dispose()
+  }
+
   function configure(agent: Agent): ReturnType<typeof roleForPreset> {
     const role = roleForPreset(declaredPreset(agent))
-    if (role && disposers.has(agent)) return role
-    disposers.get(agent)?.()
-    disposers.delete(agent)
+    if (role && disposers.has(agent)) {
+      if (role === 'pollux') {
+        const filter = polluxFilters.get(agent)
+        if (filter === undefined) throw new Error(`Session ${agent.id}: Pollux tool whitelist root is not installed`)
+        if (!filter.enabled) filter.enable()
+        assertPolluxToolFilter(agent)
+      }
+      return role
+    }
+    disposeAgentResources(agent)
+    if (role !== 'pollux') polluxFilters.get(agent)?.disable()
     if (role) {
-      const removeRole = installRole(agent, role, () => roleInstructionFor(store.rolePromptOverrides(), role))
-      const removeTools = installTeamTools(agent, role, interactions, checkpoint)
-      const removeRecall = role === 'pollux' ? installPolluxRecallTool(ctx, agent, store) : undefined
-      const removeBoundary = role === 'castor' ? boundary.install(agent) : undefined
+      let removeRole: (() => void) | undefined
+      let removeTools: (() => void) | undefined
+      let removeRecall: (() => void) | undefined
+      let removeBoundary: (() => void) | undefined
+      let installedFilter: PolluxToolFilter | undefined
+      try {
+        removeRole = installRole(agent, role, () => roleInstructionFor(store.rolePromptOverrides(), role))
+        removeTools = installTeamTools(agent, role, interactions, checkpoint)
+        removeRecall = role === 'pollux' ? installPolluxRecallTool(ctx, agent, store) : undefined
+        removeBoundary = role === 'castor' ? boundary.install(agent) : undefined
+        if (role === 'pollux') {
+          const existing = polluxFilters.get(agent)
+          if (existing !== undefined && !existing.enabled) existing.enable()
+          else if (existing === undefined) {
+            installedFilter = installPolluxToolFilter(agent)
+            polluxFilters.set(agent, installedFilter)
+          }
+          assertPolluxToolFilter(agent)
+        }
+      } catch (error) {
+        removeBoundary?.()
+        removeRecall?.()
+        removeTools?.()
+        removeRole?.()
+        if (installedFilter !== undefined) {
+          polluxFilters.delete(agent)
+          installedFilter.dispose()
+        } else if (role === 'castor') {
+          polluxFilters.get(agent)?.disable()
+        }
+        throw error
+      }
       disposers.set(agent, () => {
         removeBoundary?.()
         removeRecall?.()
-        removeTools()
-        removeRole()
+        removeTools?.()
+        removeRole?.()
       })
     }
     return role
@@ -119,6 +169,7 @@ export async function apply(ctx: Context): Promise<void> {
     if (!disposers.has(agent) || agent.ctx.tools.get(required, agent) === undefined) {
       throw new Error(`Session ${agent.id}: ${role} role tools are not installed in its Agent scope`)
     }
+    if (role === 'pollux') assertPolluxToolFilter(agent)
   }
 
   ctx.on('agent/created', async ({ agent }) => {
@@ -128,8 +179,8 @@ export async function apply(ctx: Context): Promise<void> {
     return undefined
   })
   ctx.on('agent/disposed', ({ agent }) => {
-    disposers.get(agent)?.()
-    disposers.delete(agent)
+    disposeAgentResources(agent)
+    disposeAgentFilter(agent)
   })
   ctx.on('agent/status', ({ status }) => {
     if (status === 'idle') supervisor.request()
@@ -181,6 +232,7 @@ export async function apply(ctx: Context): Promise<void> {
       if (!toolSetNames.includes('team_status')) {
         throw new Error(`Session ${agent.id}: role ${role} is installed but the tool set is missing team_status`)
       }
+      if (role === 'pollux') assertPolluxToolFilter(agent)
     }
     const composed = ctx.agentPresets.composedPreset(agent.ctx)
     if (firstTurn && composed !== null && composed !== undefined && composed !== declaredPreset(agent)) {
@@ -264,8 +316,8 @@ export async function apply(ctx: Context): Promise<void> {
     await supervisor.stop()
     interactions.dispose()
     await store.close()
-    for (const dispose of disposers.values()) dispose()
-    disposers.clear()
+    for (const agent of [...disposers.keys()]) disposeAgentResources(agent)
+    for (const agent of [...polluxFilters.keys()]) disposeAgentFilter(agent)
   })
 
   for (const agent of ctx.agents.list()) configure(agent)

@@ -22,6 +22,9 @@ Pollux 是用户唯一面对的 Agent。插件移除 Pollux 的通用执行工�
 - 与 Castor 交互：`start_work`、`ask_castor`、`reply_castor`、`correct_castor`
 - 团队控制：`wait_team`、`team_finish`、`team_stop`
 - 状态读取：`team_status`
+- 记忆召回：`recall_memory`
+
+Pollux 在自身 `agent.ctx` 安装 scope-local 工具根（`ctx.tools.setRoot`），使用固定显式 13 个名称的白名单（`read_task_list`、`update_task_list`、`correct_castor`、`reply_user`、`waiting_user`、`wait_team`、`start_work`、`ask_castor`、`reply_castor`、`team_finish`、`team_stop`、`team_status`、`recall_memory`）。根包装 `NativeToolRegistry` 的实时 registrations，`get` 和 `getAll` 使用同一白名单；因此外部注入的工具（包括 MCP、同 scope 直接注册、早到或迟到注册）既不会出现在模型工具声明，也不能按名调用。白名单是固定集合，不随实际可见工具动态扩大；正常步骤保持同一组工具声明，避免无关外部工具变更引起工具集变化。白名单安装失败或发现缺失/额外工具时直接报错，不静默退回完整工具集。该根仅安装在 Pollux 的 Agent scope，Castor 保持原工具与根选择；保留原有 inherited 工具 restrict。
 
 Pollux 的用户交互、Castor 交接和团队控制工具同时承担终止意图：工具成功后调用 `concludeTurn()` 结束当前 turn。`read_task_list`、`update_task_list`、`correct_castor` 和 `team_status` 不结束 turn。
 
