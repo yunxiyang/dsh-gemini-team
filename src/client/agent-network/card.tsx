@@ -1,77 +1,15 @@
 import type { CSSProperties, ReactNode } from 'react'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { IconWorkspaceTreeOutlineRegular, MarkdownText, StateDot, type MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { AgentNetworkForest, AgentNetworkLiveState, AgentNetworkLedger, AgentNetworkNode } from './model.ts'
+import type { AgentNetworkForest, AgentNetworkLiveState, AgentNetworkNode } from './model.ts'
 import { agentNetworkFromSnapshot, applyAgentNetworkState, compactDuration, compactNumber, initialsOf } from './model.ts'
 import { useAgentNetworkLiveState } from './live-state.ts'
 import { CastorModelPicker } from './castor-model.tsx'
-import { parsePolluxTaskList } from './task-list.ts'
-import { LedgerDetailPanel } from './ledger-panel.tsx'
 
 const CARD_H = 116
 const COMPACT_H = 92
 const LEVEL_GAP = 64
 const NARROW = 620
-const TASK_LIST_GAP = 10
-const TASK_LIST_FALLBACK_HEIGHT = 220
-const TASK_LIST_COMPACT_FALLBACK_HEIGHT = 170
-
-function hasTaskList(content: string | undefined): boolean {
-  return parsePolluxTaskList(content).length > 0
-}
-
-function PolluxTaskList({
-  content,
-  compact = false,
-  onHeightChange,
-  onEmpty,
-}: {
-  content: string | undefined
-  compact?: boolean
-  onHeightChange: (height: number) => void
-  onEmpty: () => void
-}): ReactNode {
-  const listRef = useRef<HTMLElement | null>(null)
-  useEffect(() => {
-    const list = listRef.current
-    if (list === null) {
-      onEmpty()
-      return undefined
-    }
-    const update = (): void => onHeightChange(list.getBoundingClientRect().height)
-    update()
-    if (typeof ResizeObserver !== 'function') return undefined
-    const observer = new ResizeObserver(update)
-    observer.observe(list)
-    return () => observer.disconnect()
-  }, [content, compact, onHeightChange, onEmpty])
-
-  const tasks = content?.trim()
-  if (!tasks) return null
-  const items = parsePolluxTaskList(tasks)
-  if (items.length === 0) return null
-  return (
-    <section ref={listRef} className={'gemini-pollux-tasks' + (compact ? ' gemini-pollux-tasks-compact' : '')} aria-label="Pollux 任务列表">
-      <div className="gemini-pollux-tasks-title">
-        <IconWorkspaceTreeOutlineRegular size={13} />
-        <span>Pollux 任务列表</span>
-        <span className="gemini-pollux-tasks-count">{items.length}</span>
-      </div>
-      <div className="gemini-pollux-tasks-body">
-        {items.map((task, index) => (
-          <div
-            className={'gemini-pollux-task' + (task.active ? ' gemini-pollux-task-active' : '')}
-            aria-current={task.active ? 'true' : undefined}
-            key={`${index}:${task.title}`}
-          >
-            <div className="gemini-pollux-task-title">{task.title}</div>
-            {task.note === undefined ? null : <div className="gemini-pollux-task-note">{task.note}</div>}
-          </div>
-        ))}
-      </div>
-    </section>
-  )
-}
 
 interface SnapshotFace {
   getSnapshot(): unknown
@@ -90,8 +28,6 @@ export interface AgentNetworkCardProps {
   framed?: boolean
   showLegend?: boolean
   emptyText?: string
-  ledger?: AgentNetworkLedger | null | undefined
-  personalLedger?: string | null | undefined
 }
 
 export interface AgentNetworkPanelProps {
@@ -171,8 +107,6 @@ export function AgentNetworkPanel({ ctx, sessionId, compact = false }: AgentNetw
       sessionId={sessionId}
       compact={compact}
       framed={false}
-      ledger={live?.ledger ?? null}
-      personalLedger={live?.personalLedger ?? null}
       onOpen={(id) => openSession(ctx, id)}
     />
   )
@@ -248,10 +182,10 @@ function narrowPathBetween(
   ].join(' ')
 }
 
-function layoutForest(forest: AgentNetworkForest, width: number, compact: boolean, taskBoxHeight = 0): NetworkLayout {
+function layoutForest(forest: AgentNetworkForest, width: number, compact: boolean): NetworkLayout {
   const cardH = compact ? COMPACT_H : CARD_H
   const narrow = width < NARROW || forest.nodes.length > 7
-  const topOffset = taskBoxHeight > 0 ? 18 + taskBoxHeight + TASK_LIST_GAP : 18
+  const topOffset = 18
   if (narrow) {
     const cardW = Math.max(210, Math.min(330, width - 28))
     const points = forest.nodes.map((node, index) => ({
@@ -290,66 +224,6 @@ function layoutForest(forest: AgentNetworkForest, width: number, compact: boolea
   }
 }
 
-function LedgerSection({ forest, ledger, fallbackText }: {
-  forest: AgentNetworkForest
-  ledger: AgentNetworkLedger | null | undefined
-  fallbackText: string | null | undefined
-}): ReactNode {
-  const [selectedRole, setSelectedRole] = useState<string | null>(null)
-  const currentRoles = useMemo(() => forest.nodes
-    .map(node => ({ id: node.id, role: node.label === 'pollux' || node.label === 'castor' ? node.label : null }))
-    .filter((item): item is { id: string; role: string } => item.role !== null), [forest.nodes])
-  if (ledger === null || ledger === undefined) return null
-  const currentRole = currentRoles.find(item => item.role === selectedRole)?.role ?? currentRoles[0]?.role ?? null
-  const roleLedger: AgentNetworkLedger = currentRole !== null && ledger.personal !== null && ledger.personal !== undefined
-    && ledger.personal.role !== currentRole
-    ? {
-        ...ledger,
-        personal: {
-          role: currentRole,
-          teamNet: (ledger.items ?? []).reduce((sum, item) => {
-            if (item.from !== currentRole && item.to !== currentRole) return sum
-            return sum + (item.to === currentRole ? 1 : -1)
-          }, 0),
-          userBalance: 0,
-          entries: (ledger.items ?? []).filter(item => item.from === currentRole || item.to === currentRole).map(item => ({
-            peer: item.from === currentRole ? item.to : item.from,
-            peerName: item.from === currentRole ? (item.toName ?? null) : (item.fromName ?? null),
-            channel: item.channel,
-            balance: item.to === currentRole ? 1 : -1,
-            body: item.body ?? null,
-            createdAt: item.createdAt ?? null,
-            corrections: item.corrections ?? [],
-            ...item.guidance === undefined ? {} : { guidance: item.guidance },
-          })),
-        },
-      }
-    : ledger
-  return (
-    <div className="gemini-ledger-section">
-      <div className="gemini-ledger-tabs" role="tablist" aria-label="账本视角">
-        {currentRoles.map(item => (
-          <button
-            type="button"
-            role="tab"
-            aria-selected={currentRole === item.role}
-            key={item.id}
-            disabled={currentRole === item.role}
-            onClick={() => setSelectedRole(item.role)}
-          >
-            {item.role === 'pollux' ? 'Pollux 视角' : 'Castor 视角'}
-          </button>
-        ))}
-      </div>
-      <LedgerDetailPanel
-        ledger={roleLedger}
-        fallbackText={fallbackText}
-        role={currentRole}
-      />
-    </div>
-  )
-}
-
 export function AgentNetworkCard({
   forest,
   model,
@@ -361,14 +235,11 @@ export function AgentNetworkCard({
   framed = true,
   showLegend = true,
   emptyText = '还没有子 Agent',
-  ledger = null,
-  personalLedger = null,
 }: AgentNetworkCardProps): ReactNode {
   const stageRef = useRef<HTMLDivElement | null>(null)
   const [width, setWidth] = useState(0)
   const [hovered, setHovered] = useState<string | null>(null)
   const [expanded, setExpanded] = useState(false)
-  const [taskListHeight, setTaskListHeight] = useState(0)
 
   useEffect(() => {
     const stage = stageRef.current
@@ -381,35 +252,10 @@ export function AgentNetworkCard({
     return () => observer.disconnect()
   }, [])
 
-  const updateTaskListHeight = useMemo(
-    () => (height: number) => setTaskListHeight(previous => previous === height ? previous : height),
-    [],
-  )
-  const clearTaskListHeight = useMemo(
-    () => () => setTaskListHeight(previous => previous === 0 ? previous : 0),
-    [],
-  )
-  const hasTasks = forest !== null && hasTaskList(forest.taskList)
-  const reservedTaskHeight = hasTasks
-    ? taskListHeight > 0
-      ? taskListHeight
-      : compact ? TASK_LIST_COMPACT_FALLBACK_HEIGHT : TASK_LIST_FALLBACK_HEIGHT
-    : 0
   const layout = useMemo(
-    () => forest === null || width <= 0 ? null : layoutForest(forest, width, compact, reservedTaskHeight),
-    [compact, forest, reservedTaskHeight, width],
+    () => forest === null || width <= 0 ? null : layoutForest(forest, width, compact),
+    [compact, forest, width],
   )
-  const rootPoint = layout?.points.find(point => point.node.id === forest?.nodes[0]?.id)
-  const rootWidth = rootPoint === undefined || layout === null
-    ? 0
-    : Math.max(layout.cardW, Math.min(width - 16, 330))
-  const rootStyle: CSSProperties | undefined = rootPoint === undefined || layout === null || !hasTasks
-    ? undefined
-    : {
-        left: Math.max(8, Math.min(width - rootWidth - 8, rootPoint.x - rootWidth / 2)),
-        top: Math.max(8, rootPoint.y - reservedTaskHeight - TASK_LIST_GAP),
-        width: rootWidth,
-      }
   const focus = hovered ?? selectedId ?? null
   const nodeById = useMemo(() => new Map((forest?.nodes ?? []).map(node => [node.id, node])), [forest])
   const linked = useMemo(() => {
@@ -524,28 +370,9 @@ export function AgentNetworkCard({
                 onOpen={onOpen}
               />
             ))}
-            {rootStyle === undefined ? null : (
-              <div className="gemini-pollux-tasks-anchor" style={rootStyle}>
-                {hasTasks ? (
-                  <PolluxTaskList
-                    content={forest.taskList}
-                    compact={compact}
-                    onHeightChange={updateTaskListHeight}
-                    onEmpty={clearTaskListHeight}
-                  />
-                ) : null}
-              </div>
-            )}
           </div>
         )}
       </div>
-      {forest === null ? null : (
-        <LedgerSection
-          forest={forest}
-          ledger={ledger}
-          fallbackText={personalLedger}
-        />
-      )}
     </section>
   )
 }

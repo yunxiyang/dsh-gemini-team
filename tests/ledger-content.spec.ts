@@ -178,25 +178,23 @@ describe('gemini interaction and client ledger views', () => {
     expect(ledger!.interactions).toEqual([])
   })
 
-  it('renders ledger detail Markdown in dual network card and keeps old state compatible', () => {
+  it('keeps embedded ledger and task-list cards out of the dual-network sidebar', () => {
     const tree = {
-      activeTask: true, waitingUser: false, taskList: '',
+      activeTask: true, waitingUser: false,
+      taskList: JSON.stringify([{ title: '任务标题', note: '任务备注', active: true }]),
       nodes: [{ id: 'pollux', label: 'pollux', depth: 0, family: 0, running: false, runtimeState: 'idle' as const, completed: true, current: true, tokens: 0, percent: null, parts: [], billed: 0, ledgerBalance: -1, durationMs: 0, steps: 1 }],
       edges: [],
     }
-    const ledger = {
-      initialized: true,
-      items: [{ channel: 'work', from: 'pollux', to: 'castor', fromName: 'Pollux', toName: 'Castor', balance: 1, body: '**正文** 原样', createdAt: 1, corrections: [{ at: 2, by: 'pollux', content: '纠正内容' }], guidance: 'report_pollux_result 结清' }],
-      personal: { role: 'pollux', teamNet: -1, userBalance: 0, entries: [{ peer: 'castor', peerName: 'Castor', channel: 'work', balance: -1, status: 'waiting', body: '**正文** 原样', createdAt: 1, corrections: [], guidance: '等待 Castor 汇报' }] },
-      text: '个人账本文本',
-    }
-    const markup = renderToStaticMarkup(createElement(AgentNetworkCard, { forest: tree, ledger }))
-    expect(markup).toContain('账本详情')
-    expect(markup).toContain('个人账本文本')
-    expect(markup).toContain('全队未结清')
-    // No ledger provided: legacy state remains usable and does not render a detail block.
-    const legacyMarkup = renderToStaticMarkup(createElement(AgentNetworkCard, { forest: tree }))
-    expect(legacyMarkup).not.toContain('账本详情')
+    const markup = renderToStaticMarkup(createElement(AgentNetworkCard, { forest: tree, sessionId: 'pollux-1', compact: true }))
+    expect(markup).toContain('双子网络')
+    expect(markup).not.toContain('Pollux 任务列表')
+    expect(markup).not.toContain('任务标题')
+    expect(markup).not.toContain('gemini-pollux-tasks')
+    expect(markup).not.toContain('账本详情')
+    expect(markup).not.toContain('账本视角')
+    expect(markup).not.toContain('全队未结清')
+    // Task data remains in the network state even though the sidebar does not render a task card.
+    expect(tree.taskList).toContain('任务标题')
   })
 })
 
