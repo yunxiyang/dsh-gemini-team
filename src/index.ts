@@ -4,6 +4,7 @@ import type {} from '@deepseek-ai/dsh-agent-loop'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { CacheGuard } from './host/cache-guard.ts'
+import { SilentModeStore, watchSilentMode } from './host/silent-mode.ts'
 import { CastorBoundary } from './host/castor-boundary.ts'
 import { ContextCheckpoint } from './host/context-checkpoint.ts'
 import { watchLedgerState } from './host/ledger-state.ts'
@@ -20,7 +21,7 @@ import { installTeamTools } from './tools.ts'
 import { installPolluxRecallTool } from './memory-recall.ts'
 import { Supervisor } from './supervisor.ts'
 import { terminalPreStepDecision } from './pollux-terminal.ts'
-import { filterIgnoredSettlements, hasBusinessInput, partitionWaitingInput } from './waiting-user.ts'
+import { admitPreStepUserInput, filterIgnoredSettlements, hasBusinessInput, partitionWaitingInput } from './waiting-user.ts'
 
 export const name = 'gemini-team'
 export const inject = [
@@ -64,7 +65,9 @@ export async function apply(ctx: Context): Promise<void> {
     ledger,
     rootId => supervisor.stopTeam(rootId),
   )
-  const cacheGuard = new CacheGuard(ctx, replayTokens)
+  const silentModes = new SilentModeStore()
+  watchSilentMode(ctx, silentModes)
+  const cacheGuard = new CacheGuard(ctx, replayTokens, sessionId => silentModes.isEnabled(sessionId))
   watchLedgerState(ctx, store, ledger, sessionId => supervisor.forceReset(SessionId(sessionId)))
   supervisor.start()
 
@@ -223,28 +226,30 @@ export async function apply(ctx: Context): Promise<void> {
     }
     const userInputs = partition.user.filter(message =>
       message.content.some(block => block.type === 'text' && block.text.trim().length > 0))
-    if (role === 'pollux' && userInputs.length > 0) {
-      await team.installPollux(agent, signal)
-      await team.ensureTeam(agent, signal)
-      await interactions.recordUserInput(agent, userInputs.length)
-    }
     const decision = await next()
     if (decision.kind !== 'enter') return decision
     const withoutDeferred = filterIgnoredSettlements(decision.messages, deferred)
     const filtered = filterIgnoredSettlements(withoutDeferred, partition.ignored)
-    if (partition.ignored.length > 0 && !hasBusinessInput(filtered)) {
-      return { ...decision, messages: [] }
-    }
-    const nextDecision = filtered.length === decision.messages.length ? decision : { ...decision, messages: filtered }
-    if (modelSelection === undefined) return nextDecision
-    return cacheGuard.guard({
-      agent,
+    const requested = { ...decision, messages: partition.ignored.length > 0 && !hasBusinessInput(filtered) ? [] : filtered }
+    return admitPreStepUserInput({
       role,
-      step,
-      messages,
-      selection: modelSelection,
-      decision: nextDecision,
-      signal,
+      userInputCount: userInputs.length,
+      modelSelection,
+      requested,
+      guard: decision => cacheGuard.guard({
+        agent,
+        role,
+        step,
+        messages,
+        selection: modelSelection!,
+        decision,
+        signal,
+      }),
+      recordAccepted: async () => {
+        await team.installPollux(agent, signal)
+        await team.ensureTeam(agent, signal)
+        await interactions.recordUserInput(agent, userInputs.length)
+      },
     })
   })
 

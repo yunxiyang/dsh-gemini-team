@@ -44,7 +44,16 @@ interface CommandExecution {
   readonly result: {
     readonly kind: 'success' | 'error'
     readonly text?: string
+    readonly cancelled?: boolean
   }
+}
+
+const CACHE_COMPACT_MAX_ATTEMPTS = 5
+const OFFICIAL_COMPACT_CANCELLED_TEXT = 'Compaction cancelled.'
+
+function compactionWasCancelled(execution: CommandExecution): boolean {
+  return execution.result.cancelled === true
+    || execution.result.text === OFFICIAL_COMPACT_CANCELLED_TEXT
 }
 
 interface CommandRuntime {
@@ -153,6 +162,7 @@ export class CacheGuard {
   constructor(
     private readonly ctx: Context,
     private readonly replayTokens: (session: Agent['session']) => number,
+    private readonly silentMode: (sessionId: string) => boolean = () => false,
   ) {}
 
   async guard(input: GuardInput): Promise<PreStepDecision> {
@@ -174,6 +184,11 @@ export class CacheGuard {
     if (preview === null || preview.shadowedTokenCount <= 0) {
       this.baselines.set(input.agent, current)
       return input.decision
+    }
+    if (this.silentMode(input.agent.id)) {
+      this.baselines.set(input.agent, current)
+      this.deferCompaction(input.agent, input.messages)
+      return { kind: 'reject' }
     }
     const reasons = changeReasons(previous, current)
     const contextTokens = this.actualContextTokens(input.agent)
@@ -265,25 +280,50 @@ export class CacheGuard {
 
   private deferCompaction(agent: Agent, messages: readonly UserMessage[]): void {
     void (async () => {
+      let commands: CommandRuntime | undefined
       try {
         await agent.whenIdle()
-        const commands = this.ctx.get('commands') as CommandRuntime | undefined
+        commands = this.ctx.get('commands') as CommandRuntime | undefined
         if (commands === undefined) {
           throw new Error('Pollux当前没有可用的命令服务')
         }
-        const execution = await commands.execute(
-          agent,
-          '/compact',
-          [],
-          new AbortController().signal,
-        )
-        if (execution === undefined) {
-          throw new Error('Pollux当前没有可执行的 /compact 命令')
+        let attempts = 0
+        let lastError = ''
+        let compacted = false
+        while (attempts < CACHE_COMPACT_MAX_ATTEMPTS) {
+          attempts += 1
+          let execution: CommandExecution | undefined
+          try {
+            execution = await commands.execute(
+              agent,
+              '/compact',
+              [],
+              new AbortController().signal,
+            )
+          } catch (error) {
+            lastError = error instanceof Error ? error.message : String(error)
+            continue
+          }
+          if (execution === undefined) {
+            throw new Error('Pollux当前没有可执行的 /compact 命令')
+          }
+          if (execution.result.kind === 'error') {
+            if (compactionWasCancelled(execution)) {
+              throw new Error('缓存前缀压缩已取消')
+            }
+            lastError = execution.result.text ?? '/compact 失败'
+            continue
+          }
+          compacted = true
+          break
         }
-        if (execution.result.kind === 'error') {
-          throw new Error(execution.result.text ?? '/compact 失败')
+        if (!compacted) throw new Error(`已尝试 ${CACHE_COMPACT_MAX_ATTEMPTS} 次；最后原因：${lastError}`)
+        try {
+          this.requeue(agent, messages)
+        } catch (error) {
+          const text = error instanceof Error ? error.message : String(error)
+          throw new Error(`压缩成功，但原输入重排失败：${text}`)
         }
-        this.requeue(agent, messages)
       } catch (error) {
         const text = error instanceof Error ? error.message : String(error)
         appendUserDisplay(

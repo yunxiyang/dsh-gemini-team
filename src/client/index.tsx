@@ -19,6 +19,7 @@ import {
   type CastorReport,
 } from './agent-network/castor-report.ts'
 import { TeamRecoveryAction } from './team-recovery.tsx'
+import { SilentModeToggle } from './silent-mode.tsx'
 import { installRolePromptView, type RolePromptClientContext } from './role-prompt.tsx'
 
 export { AgentNetworkCard } from './agent-network/card.tsx'
@@ -347,6 +348,17 @@ function GeminiNetworkTab({
   )
 }
 
+function GeminiSilentMode({
+  sessionId,
+  useProjection,
+}: {
+  sessionId: string
+  useProjection: SessionProjectionReader
+}): ReactNode {
+  const preset = useProjection('agentPreset')
+  return <SilentModeToggle sessionId={sessionId} enabled={preset === 'pollux'} />
+}
+
 function GeminiSessionStatus({
   sessionId,
   useProjection,
@@ -420,6 +432,12 @@ export function apply(raw: Context): void {
       <GeminiSessionStatus sessionId={props.sessionId} useProjection={props.useProjection} />
     ),
   )), 'gemini-team-agent-network: session header status')
+  ctx.effect(() => ctx.slots.inject('conversation.input.right', () => ctx.slots.register(
+    { name: 'conversation.input.right', id: 'gemini-team-silent-mode', order: -20 },
+    (props: InputRightProps) => (
+      <GeminiSilentMode sessionId={props.sessionId} useProjection={props.useProjection} />
+    ),
+  )), 'gemini-team-agent-network: silent mode')
   ctx.effect(() => ctx.slots.inject('conversation.input.right', () => ctx.slots.register(
     { name: 'conversation.input.right', id: 'gemini-team-actual-context', order: -10 },
     (props: InputRightProps) => <ActualContextMeter useProjection={props.useProjection} />,

@@ -352,6 +352,32 @@ export const agentNetworkStyles = String.raw`
   background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary));
   filter: brightness(1.06);
 }
+.gemini-silent-mode-button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  order: -2;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+.gemini-silent-mode-button:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+.gemini-silent-mode-button[data-active="true"] {
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent);
+  color: var(--dsw-alias-brand-primary);
+}
+.gemini-silent-mode-button:disabled {
+  cursor: default;
+  opacity: .55;
+}
 .gemini-recovery-button {
   display: grid;
   place-items: center;

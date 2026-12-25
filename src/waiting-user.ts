@@ -1,3 +1,5 @@
+import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
+
 const deferredSources = new Set([
   'agent-message',
   'gemini-team-notify',
@@ -67,4 +69,33 @@ export function filterIgnoredSettlements<T extends SourcedMessage>(
 export function hasBusinessInput(messages: readonly SourcedMessage[]): boolean {
   return messages.some(message =>
     message.source.kind !== 'runtime-context' && message.source.kind !== 'working-directory')
+}
+
+
+/** Roles that may record real user input against the user ledger. */
+export type UserInputRole = 'pollux' | 'castor'
+
+export interface PreStepUserInputAdmission {
+  readonly role: UserInputRole | undefined
+  readonly userInputCount: number
+  readonly modelSelection: unknown
+  readonly requested: PreStepDecision
+  readonly guard: (decision: PreStepDecision) => Promise<PreStepDecision>
+  readonly recordAccepted: () => Promise<void>
+}
+
+/**
+ * Record real Pollux user input only after the host's `next()` and CacheGuard
+ * have both admitted the batch. A rejected guard (stop, manual compaction, or
+ * deferred compaction) leaves the messages uncharged; successful requeue and
+ * re-admission record the same batch once. Non-Pollux roles are never charged.
+ */
+export async function admitPreStepUserInput(input: PreStepUserInputAdmission): Promise<PreStepDecision> {
+  const guarded = input.modelSelection === undefined
+    ? input.requested
+    : await input.guard(input.requested)
+  if (guarded.kind === 'enter' && input.role === 'pollux' && input.userInputCount > 0) {
+    await input.recordAccepted()
+  }
+  return guarded
 }
